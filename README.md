@@ -16,12 +16,15 @@ Genimiro 스마트 안경 BLE 통신 조사용 웹 도구 (Web Bluetooth)
 - 4단계의 **안전 초기화** 버튼은 판별된 경로(DanHai AA12 / CommandSdk DF11)에서만 켜지며, 조회 명령만 차례로 보내고 응답을 기록합니다(확인창 한 번).
 - Jieli RCSP(AE00/AE01)와 Dialog SUOTA(FEF5)는 펌웨어 업데이트(OTA) 전용이라 **쓰기를 막아 두었습니다**(목록에 ⛔로 표시).
 - 표준 배터리 값(0x2A19)이 빈 값인 것은 정상입니다. 배터리는 명령 채널 조회로 확인합니다.
+- 쓰기는 응답 있는 쓰기로 하나씩 보냅니다(50ms 간격, 3초 안에 응답이 없으면 기록하고 다음으로).
+- 안경 마이크 음성 스트림(DanHai cmd 0x46, 16kHz Opus)은 신호 로그에 시작·끝 요약만 남기고, **안경 소리 듣기 / 소리 WAV 저장** 버튼으로 확인합니다(Chrome WebCodecs). 소리는 결과 JSON에 넣지 않습니다.
+- **스트림 중지(0x56)** 버튼은 주의 명령입니다(확인창 한 번).
 
 ## 파일
 - `index.html`, `app.js`, `style.css` — 빌드 없는 정적 페이지
 - `presets.json` — 5단계에 버튼으로 보일 명령 목록. 2단계에서 판별된 경로(`path`)와 맞는 것만 켜집니다. `level`이 `caution`이면 빨간 경고와 확인창 두 번. 형식:
   ```json
-  { "version": 2, "presets": [
+  { "version": 4, "presets": [
     { "name": "예시", "path": "f03", "level": "safe", "service": "0000df11-…", "characteristic": "0000df12-…", "hex": "AA 66 0D 01 00 00", "withResponse": false, "note": "설명" }
   ] }
   ```

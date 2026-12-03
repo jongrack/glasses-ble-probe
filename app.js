@@ -3,7 +3,7 @@
 // 안경 BLE 조사 도구 — 빌드 없는 정적 스크립트.
 // 모든 단계 결과는 `result` 하나에 모아 JSON으로 복사·저장한다.
 
-const TOOL_VERSION = '1.1.1';
+const TOOL_VERSION = '1.2.0';
 const STORAGE_KEY = 'glasses-ble-probe.extraUuids';
 const t0 = performance.now();
 
@@ -130,15 +130,43 @@ const F03_COMMANDS = {
   12: '용량 조회', 13: '배터리 조회', 14: '사진 촬영', 15: '영상 시작', 16: '영상 종료', 21: '녹음', 26: '상태 동기화',
   27: '장치 상태', 28: '버전 조회', 37: '미디어 개수', 45: 'EQ 조회', 64: '볼륨 조회', 86: '고객/프로젝트 코드',
 };
+// DanHai/EyeVue(AA14) 안경→폰 이벤트 (앱 분석 3차 §3.6)
 const DANHAI_EVENTS = {
-  7: '제스처', 8: '제스처', 9: '제스처', 16: '제스처', 17: '제스처', 23: '배터리', 37: 'Wi-Fi SSID', 64: '미디어 개수',
-  66: '미디어 개수', 69: '촬영·녹화·녹음 상태', 70: '음성 데이터', 73: '취소', 81: 'AI 취소', 83: '배터리', 85: '버전',
-  151: 'AI 시작', 153: '음성 끝',
+  2: '녹화 경과 시간', 4: '착용 상태', 7: '제스처: 앞 스와이프', 8: '제스처: 뒤 스와이프', 9: '제스처: 탭',
+  10: '사진 인식 시작(AI 사진)', 16: '제스처: 더블탭', 17: '제스처: 트리플탭', 20: '공장초기화 완료', 23: '배터리',
+  37: 'Wi-Fi SSID', 64: '사진·미디어 수', 66: '사진·미디어 수', 69: '상태 동기화', 70: '마이크 음성(Opus)',
+  73: '음성 취소', 81: 'AI 대화 취소', 83: '배터리', 84: 'ISP 상태', 85: '버전', 97: '카메라 방향',
+  100: '고객 PID/VID', 105: '볼륨', 113: '음성비서 상태', 149: '지원 기능', 150: 'Wi-Fi OTA 결과',
+  151: 'AI 대화 시작', 153: '음성 끝', 159: '음성 상태 보고',
 };
+// 버튼·사진·AI 관련 이벤트 — 신호 로그에서 ★로 눈에 띄게 표시
+const DANHAI_KEY_EVENTS = new Set([4, 7, 8, 9, 10, 16, 17, 64, 66, 69, 73, 81, 151, 153]);
 const DANHAI_COMMANDS = {
   23: '배터리 조회', 34: '사진 촬영', 35: '영상 시작', 36: '영상 종료', 64: '미디어 개수', 69: '상태 동기화',
-  85: '장치정보 조회', 105: '볼륨 조회', 149: '지원 기능 조회',
+  72: '상태 조회', 73: '음성인식 취소', 81: 'AI 음성 중단', 85: '버전 조회', 86: '음성인식 중지', 87: '음성인식 시작',
+  100: '고객코드', 105: '볼륨 조회', 113: '음성비서 상태 조회', 149: '지원 기능 조회',
 };
+const DANHAI_SYNC_FLAGS = ['촬영중', '녹음중', '녹화중', '볼륨업', '볼륨다운', '플래그5', '플래그6', '재생/정지', '착용', '기타'];
+
+function describeDanhai(cmd, p) {
+  const be16 = () => (p.length >= 2 ? String((p[0] << 8) | p[1]) : null);
+  switch (cmd) {
+    case 23: return p.length >= 2 ? ((p[0] & 0x0F) * 10 + (p[1] & 0x0F)) + '%' + (p[2] === 1 ? ' 충전 중' : '') : null;
+    case 83: return p.length >= 2 ? p[1] + '%' + (p[0] ? ' 충전 중' : '') : null;
+    case 69: {
+      if (!p.length) return null;
+      const on = DANHAI_SYNC_FLAGS.filter((_, i) => p[i] === 1);
+      return on.length ? on.join('·') : '모두 0';
+    }
+    case 85: return p.length >= 7 ? 'BT ' + p[0] + '.' + p[1] + '.' + p[2] + ', ISP ' + p[3] + '.' + p[4] + '.' + p[5] + ', 장치 ' + p[6] : null;
+    case 113: return p.length ? '로컬 음성 ' + (p[0] & 1 ? '끔' : '켬') + ', AI 웨이크업 ' + (p[0] & 2 ? '끔' : '켬') : null;
+    case 2: return be16() !== null ? be16() + '초' : null;
+    case 64: case 66: return be16();
+    case 37: return printable(p);
+    case 159: return p.length >= 6 ? 'event ' + p[0] + ', codec ' + p[1] + ', frameBytes ' + p[2] + ', bitpool ' + p[3] + ', frameUs ' + ((p[4] << 8) | p[5]) : null;
+    default: return null;
+  }
+}
 const FILE_KINDS = { 0x97: '파일 시작', 0x98: '파일 데이터', 0x99: '파일 끝' };
 
 function printable(bytes) {
@@ -201,9 +229,10 @@ function decodeFrame(charUuid, bytes, direction) {
     const p = b.slice(5, -1);
     const sum = (cmd + p.reduce((a, x) => a + x, 0)) & 0xFF;
     const r = { proto: b[0] === 0xAB ? 'AB55' : 'AC55', cmd, name: (b[0] === 0xAB ? DANHAI_COMMANDS : DANHAI_EVENTS)[cmd] || null, len, payload: toHex(p) };
-    if ((cmd === 23 || cmd === 83) && b[0] === 0xAC && p.length) r.note = p[0] + '%';
+    if (b[0] === 0xAC) r.note = describeDanhai(cmd, p);
     const warns = [];
-    if (len !== p.length) warns.push('길이 불일치(실제 ' + p.length + ')');
+    // 받는 프레임은 길이 값이 payload+2인 경우가 있다(0x46: 00 2A = 40+2)
+    if (len !== p.length && !(b[0] === 0xAC && len === p.length + 2)) warns.push('길이 불일치(실제 ' + p.length + ')');
     if (sum !== b[b.length - 1]) warns.push('체크섬 불일치');
     if (warns.length) r.warn = warns.join(', ');
     return r;
@@ -258,6 +287,8 @@ const result = {
   reads: [],
   subscriptions: [],
   initRuns: [],
+  audioStream: { note: '오디오 데이터는 넣지 않음(요약만)', totalFrames: 0, sessions: [], lastT: null, notBuffered: 0, decode: null },
+  writeTimeouts: [],
   signalLog: [],
   commands: [],
   presets: null,
@@ -809,7 +840,10 @@ function onNotify(entry, dv) {
   const t = nowMs();
   const rec = { t, at: new Date().toISOString(), type: 'notify', service: entry.svcUuid, characteristic: entry.uuid, hex: toHex(bytes) };
   const decoded = safeDecode(entry.uuid, bytes, 'in');
+  if (isAudioFrame(decoded)) { onAudioFrame(entry, bytes, t); return; }
   if (decoded) rec.decoded = decoded;
+  const key = decoded && decoded.proto === 'AC55' && DANHAI_KEY_EVENTS.has(decoded.cmd);
+  if (key) rec.key = true;
   if (activeMarker) {
     rec.step = activeMarker;
     markerCounts[activeMarker] = (markerCounts[activeMarker] || 0) + 1;
@@ -818,7 +852,7 @@ function onNotify(entry, dv) {
   result.signalLog.push(rec);
   signalCount++;
   $('signalCount').textContent = '받은 신호 ' + signalCount + '개';
-  appendLogLine(fmtT(t) + ' ' + (shortUuid(entry.uuid) ? '0x' + shortUuid(entry.uuid).toUpperCase() : entry.uuid.slice(0, 8)) + ' ← ' + rec.hex +
+  appendLogLine(fmtT(t) + (key ? ' ★' : ' ') + (shortUuid(entry.uuid) ? '0x' + shortUuid(entry.uuid).toUpperCase() : entry.uuid.slice(0, 8)) + ' ← ' + rec.hex +
     (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
   schedulePreview();
 }
@@ -920,19 +954,59 @@ function fillWriteTargets() {
 }
 
 // 실제 쓰기는 모두 여기를 거친다 (쓰기 금지 항목은 여기서 다시 한 번 막는다).
-async function writeBytes(entry, bytes, mode) {
-  const reason = writeBlockReason(entry);
-  if (reason) {
-    const e = new Error(reason);
-    e.name = 'WriteBlocked';
-    throw e;
-  }
+// 쓰기는 한 번에 하나씩: 앞 쓰기가 끝난 뒤 50ms 이상 쉬고 보내며, 3초 안에 응답이 없으면 기록하고 다음으로 넘어간다.
+// (안경이 쓰기 응답을 끝내 안 주면 ATT 30초 타임아웃으로 연결이 끊기는 것으로 보여 짧게 끊는다)
+const WRITE_GAP_MS = 50;
+const WRITE_TIMEOUT_MS = 3000;
+let writeChain = Promise.resolve();
+let lastWriteEnd = 0;
+
+async function doWrite(entry, bytes, mode) {
   if (mode === 'with') {
     if (entry.ch.writeValueWithResponse) await entry.ch.writeValueWithResponse(bytes);
     else await entry.ch.writeValue(bytes);
   } else {
     await entry.ch.writeValueWithoutResponse(bytes);
   }
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error('안경이 ' + (ms / 1000) + '초 안에 쓰기 응답을 주지 않았습니다(무응답)');
+      e.name = 'WriteTimeout';
+      reject(e);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// 실제 쓰기는 모두 여기를 거친다 (쓰기 금지 항목은 여기서 다시 한 번 막는다).
+function writeBytes(entry, bytes, mode) {
+  const reason = writeBlockReason(entry);
+  if (reason) {
+    const e = new Error(reason);
+    e.name = 'WriteBlocked';
+    return Promise.reject(e);
+  }
+  const job = writeChain.then(async () => {
+    const wait = lastWriteEnd + WRITE_GAP_MS - performance.now();
+    if (wait > 0) await sleep(wait);
+    try {
+      await withTimeout(doWrite(entry, bytes, mode), WRITE_TIMEOUT_MS);
+    } catch (e) {
+      if (e.name === 'WriteTimeout') {
+        result.writeTimeouts.push({ t: nowMs(), characteristic: entry.uuid, hex: toHex(bytes) });
+        appendLogLine(fmtT(nowMs()) + ' ⚠ 쓰기 무응답(3초): ' + toHex(bytes));
+      }
+      throw e;
+    } finally {
+      lastWriteEnd = performance.now();
+    }
+  });
+  writeChain = job.catch(() => {});
+  return job;
 }
 
 // ---------- 안전 초기화 (조회 명령만, presets.json initSequences) ----------
@@ -984,7 +1058,7 @@ async function runSafeInit() {
     result.initRuns.push(run);
     addMarker('안전 초기화 (' + pathId + ')');
     const mode = entry.props.includes('write') ? 'with' : 'without';
-    const gap = seq.intervalMs || 250;
+    const gap = seq.intervalMs || 0;
     for (let i = 0; i < steps.length; i++) {
       if (!isConnected()) throw new Error('연결이 끊겼습니다');
       const s = steps[i];
@@ -1007,7 +1081,7 @@ async function runSafeInit() {
       run.steps.push(step);
       result.commands.push({ t: step.t, at: logRec.at, service: entry.svcUuid, characteristic: entry.uuid, hex, mode,
         preset: '안전 초기화: ' + s.name, level: 'safe', ok: step.ok, error: step.error, decoded: decoded || undefined });
-      await sleep(gap);
+      if (gap) await sleep(gap);
     }
     await sleep(1500); // 마지막 응답 대기
     run.endT = nowMs();
@@ -1186,6 +1260,233 @@ function updatePresetWarn() {
   }
 }
 
+// ---------- 마이크 음성 스트림 (DanHai cmd 0x46 = 16kHz 모노 20ms Opus, 40바이트 패킷) ----------
+// 신호 로그에는 시작·끝 요약만 남기고, 패킷은 메모리에만 둔다(결과 JSON에는 오디오를 넣지 않는다).
+const STREAM_GAP_MS = 1000;
+const AUDIO_MAX_FRAMES = 30000; // 약 10분
+const audioFrames = [];
+let streamSession = null;
+let streamTimer = null;
+let streamUiTimer = null;
+
+function isAudioFrame(d) {
+  return !!(d && d.proto === 'AC55' && d.cmd === 0x46);
+}
+
+function onAudioFrame(entry, bytes, t) {
+  const st = result.audioStream;
+  st.totalFrames++;
+  st.lastT = t;
+  if (audioFrames.length < AUDIO_MAX_FRAMES) audioFrames.push(bytes.slice(5, -1));
+  else st.notBuffered++;
+  if (!streamSession) {
+    streamSession = { startT: t, endT: t, frames: 0, characteristic: entry.uuid, firstHex: [] };
+    st.sessions.push(streamSession);
+    result.signalLog.push({ t, at: new Date().toISOString(), type: 'stream', event: 'start', cmd: 0x46 });
+    appendLogLine(fmtT(t) + ' 🎙 음성 스트림(0x46) 시작 — 로그에는 요약만 남깁니다');
+  }
+  streamSession.frames++;
+  streamSession.endT = t;
+  if (streamSession.firstHex.length < 3) streamSession.firstHex.push(toHex(bytes));
+  clearTimeout(streamTimer);
+  streamTimer = setTimeout(closeStreamSession, STREAM_GAP_MS);
+  scheduleStreamUi();
+}
+
+function closeStreamSession() {
+  if (!streamSession) return;
+  const s = streamSession;
+  streamSession = null;
+  const dur = s.endT - s.startT;
+  s.durationMs = dur;
+  s.ratePerSec = dur > 0 ? Math.round((s.frames * 10000) / dur) / 10 : null;
+  result.signalLog.push({ t: s.endT, at: new Date().toISOString(), type: 'stream', event: 'end', cmd: 0x46, frames: s.frames, durationMs: dur });
+  appendLogLine(fmtT(s.endT) + ' 🎙 음성 스트림 끝: ' + s.frames + '건, ' + (dur / 1000).toFixed(1) + '초' + (s.ratePerSec ? ', 초당 ' + s.ratePerSec + '건' : ''));
+  updateStreamUi();
+  schedulePreview();
+}
+
+function scheduleStreamUi() {
+  if (streamUiTimer) return;
+  streamUiTimer = setTimeout(() => { streamUiTimer = null; updateStreamUi(); }, 300);
+}
+
+function updateStreamUi() {
+  const st = result.audioStream;
+  const box = $('streamInfo');
+  if (!st.totalFrames) { box.textContent = '🎙 음성 스트림(0x46): 아직 없음'; }
+  else {
+    const s = streamSession;
+    const live = s ? '받는 중 (' + s.frames + '건, 초당 ' + (s.endT > s.startT ? Math.round((s.frames * 10000) / (s.endT - s.startT)) / 10 : '-') + '건)' : '멈춤';
+    box.textContent = '🎙 음성 스트림(0x46): 총 ' + st.totalFrames + '건 · ' + st.sessions.length + '회 · 지금 ' + live +
+      ' · 마지막 ' + (st.lastT / 1000).toFixed(1) + 's · 소리 ' + (audioFrames.length * 0.02).toFixed(1) + '초 분량';
+  }
+  $('btnListen').disabled = !audioFrames.length;
+  $('btnSaveWav').disabled = !audioFrames.length;
+}
+
+// WebCodecs로 지금까지 받은 Opus 패킷을 PCM으로 디코딩한다.
+async function decodeAudio() {
+  if (typeof AudioDecoder === 'undefined') throw new Error('이 브라우저는 WebCodecs(AudioDecoder)를 지원하지 않습니다');
+  const config = { codec: 'opus', sampleRate: 16000, numberOfChannels: 1 };
+  const sup = await AudioDecoder.isConfigSupported(config);
+  if (!sup.supported) throw new Error('이 브라우저는 Opus 디코딩을 지원하지 않습니다');
+  const frames = audioFrames.slice();
+  if (!frames.length) throw new Error('받은 음성 패킷이 없습니다');
+  const parts = [];
+  let sampleRate = 16000;
+  let decodeError = null;
+  let failed = 0;
+  const dec = new AudioDecoder({
+    output: (ad) => {
+      try {
+        sampleRate = ad.sampleRate;
+        const n = ad.numberOfFrames;
+        let buf = new Float32Array(n);
+        try {
+          ad.copyTo(buf, { planeIndex: 0, format: 'f32-planar' });
+        } catch (e) {
+          if (String(ad.format).startsWith('s16')) {
+            const i16 = new Int16Array(n * ad.numberOfChannels);
+            ad.copyTo(i16, { planeIndex: 0 });
+            buf = Float32Array.from(i16.subarray(0, n), (v) => v / 32768);
+          } else {
+            ad.copyTo(buf, { planeIndex: 0 });
+          }
+        }
+        parts.push(buf);
+      } finally {
+        ad.close();
+      }
+    },
+    error: (e) => { decodeError = e; },
+  });
+  dec.configure(config);
+  frames.forEach((f, i) => {
+    try {
+      dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: i * 20000, duration: 20000, data: f }));
+    } catch (e) { failed++; }
+  });
+  try { await dec.flush(); } catch (e) { decodeError = decodeError || e; }
+  try { dec.close(); } catch (e) { /* 이미 닫힘 */ }
+  const total = parts.reduce((a, p) => a + p.length, 0);
+  const samples = new Float32Array(total);
+  let off = 0;
+  parts.forEach((p) => { samples.set(p, off); off += p.length; });
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  result.audioStream.decode = {
+    at: new Date().toISOString(), packets: frames.length, outputs: parts.length, failed, sampleRate,
+    seconds: Math.round((total / sampleRate) * 100) / 100, peak: Math.round(peak * 1000) / 1000,
+    error: decodeError ? (decodeError.name + ': ' + decodeError.message) : null,
+  };
+  if (!total) throw new Error('디코딩 결과가 비었습니다' + (decodeError ? ': ' + decodeError.message : ''));
+  return { samples, sampleRate, info: result.audioStream.decode };
+}
+
+let playing = null;
+
+async function listenAudio() {
+  if (playing) {
+    try { playing.src.stop(); } catch (e) { /* 무시 */ }
+    return;
+  }
+  setStatus('audioStatus', '디코딩 중…');
+  const { samples, sampleRate, info } = await decodeAudio();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  const buf = ctx.createBuffer(1, samples.length, sampleRate);
+  buf.copyToChannel(samples, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  playing = { ctx, src };
+  $('btnListen').textContent = '■ 멈춤';
+  src.onended = () => {
+    playing = null;
+    $('btnListen').textContent = '안경 소리 듣기';
+    try { ctx.close(); } catch (e) { /* 무시 */ }
+  };
+  src.start();
+  setStatus('audioStatus', '재생 중: ' + info.seconds + '초 (패킷 ' + info.packets + '개, ' + sampleRate + 'Hz, 최대 음량 ' + info.peak + ')' +
+    (info.peak < 0.01 ? '\n소리가 거의 없습니다(무음).' : ''), 'ok');
+  refreshPreview();
+}
+
+function encodeWav(samples, sampleRate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function saveWav() {
+  setStatus('audioStatus', '디코딩 중…');
+  const { samples, sampleRate, info } = await decodeAudio();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(encodeWav(samples, sampleRate));
+  a.download = 'glasses-mic-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.wav';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setStatus('audioStatus', 'WAV로 저장했습니다: ' + a.download + ' (' + info.seconds + '초, ' + sampleRate + 'Hz)', 'ok');
+  refreshPreview();
+}
+
+// ---------- 스트림 중지 (0x56, 주의) ----------
+const STREAM_STOP = {
+  name: '음성 스트림 중지(0x56)', path: 'danhai',
+  service: '0000aa12-0000-1000-8000-00805f9b34fb', characteristic: '0000aa13-0000-1000-8000-00805f9b34fb', hex: 'AB 55 00 01 56 00 56',
+};
+
+function streamStopAvailable() {
+  const path = result.detectedPath;
+  return !!(path && isConnected() && path.matches.some((m) => m.id === STREAM_STOP.path));
+}
+
+async function stopStream() {
+  if (!streamStopAvailable()) { setStatus('audioStatus', 'DanHai(AA12) 경로로 연결되어 있을 때만 쓸 수 있습니다.', 'err'); return; }
+  let entry = null;
+  try { entry = findEntry(STREAM_STOP.service, STREAM_STOP.characteristic); } catch (e) { /* 아래에서 안내 */ }
+  if (!entry) { setStatus('audioStatus', '쓰기 항목(AA13)을 찾지 못했습니다. 2단계를 다시 하세요.', 'err'); return; }
+  const bytes = parseHex(STREAM_STOP.hex);
+  const hex = toHex(bytes);
+  if (!window.confirm('⚠ [주의 명령] ' + STREAM_STOP.name + '\n안경의 음성인식(마이크 스트림)을 멈춥니다.\n공식 앱이 AI 대화를 끝낼 때 보내는 명령입니다.\n\n값: ' + hex + '\n\n보낼까요?')) {
+    setStatus('audioStatus', '취소했습니다.');
+    return;
+  }
+  const mode = entry.props.includes('write') ? 'with' : 'without';
+  const decoded = safeDecode(entry.uuid, bytes, 'out');
+  const t = nowMs();
+  const at = new Date().toISOString();
+  const logRec = { t, at, type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex };
+  if (decoded) logRec.decoded = decoded;
+  result.signalLog.push(logRec);
+  appendLogLine(fmtT(t) + ' → 보냄 ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
+  const cmd = { t, at, service: entry.svcUuid, characteristic: entry.uuid, hex, mode, preset: STREAM_STOP.name, level: 'caution', ok: false, error: null };
+  if (decoded) cmd.decoded = decoded;
+  try {
+    await writeBytes(entry, bytes, mode);
+    cmd.ok = true;
+    setStatus('audioStatus', '보냈습니다. 스트림이 멈추는지 위 요약을 보세요.', 'ok');
+  } catch (e) {
+    cmd.error = e.name + ': ' + e.message;
+    logError('streamStop', e, { hex });
+    setStatus('audioStatus', '보내기 실패: ' + e.message, 'err');
+  }
+  result.commands.push(cmd);
+  refreshPreview();
+}
+
 // ---------- 결과 ----------
 function buildResult() {
   result.exportedAt = new Date().toISOString();
@@ -1263,6 +1564,7 @@ function updateButtons() {
   $('writeTarget').disabled = !canWrite;
   renderPresets();
   updateInitButton();
+  $('btnStreamStop').disabled = !streamStopAvailable();
 }
 
 function guard(fn, stage, statusId) {
@@ -1321,6 +1623,9 @@ function init() {
   $('btnUnsubscribe').addEventListener('click', guard(() => stopNotifications(true), 'step4-stop', 's4status'));
   $('btnWrite').addEventListener('click', guard(sendCommand, 'step5', 's5status'));
   $('btnSafeInit').addEventListener('click', guard(runSafeInit, 'safeInit', 'initStatus'));
+  $('btnListen').addEventListener('click', guard(listenAudio, 'audioListen', 'audioStatus'));
+  $('btnSaveWav').addEventListener('click', guard(saveWav, 'audioWav', 'audioStatus'));
+  $('btnStreamStop').addEventListener('click', guard(stopStream, 'streamStop', 'audioStatus'));
   $('writeHex').addEventListener('input', updatePresetWarn);
   $('writeTarget').addEventListener('change', updatePresetWarn);
   $('btnCopy').addEventListener('click', guard(copyResult, 'copy', 'resultStatus'));
@@ -1331,6 +1636,7 @@ function init() {
   });
 
   updateButtons();
+  updateStreamUi();
   loadPresets().finally(refreshPreview);
 }
 

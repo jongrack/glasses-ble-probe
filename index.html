@@ -79,13 +79,23 @@
     <div class="initBox">
       <button id="btnSafeInit" class="big" disabled>안전 초기화 (조회 명령만)</button>
       <p id="safeInitHint" class="small muted"></p>
-      <p class="small muted">판별된 경로의 조회 명령(상태·지원기능·동기화·고객코드·배터리·버전)을 차례로 보내고 응답을 기록합니다. 안경 상태를 바꾸는 명령은 없습니다. 초기화 뒤 버튼 동작을 다시 기록해 보세요.</p>
+      <p class="small muted">판별된 경로의 조회 명령을 하나씩(응답 있는 쓰기, 50ms 간격, 3초 넘으면 기록하고 다음으로) 보내고 응답을 기록합니다. 안경 상태를 바꾸는 명령은 없습니다. 초기화 뒤 버튼 동작을 다시 기록해 보세요.</p>
       <div id="initStatus" class="status"></div>
     </div>
     <div id="markers" class="markers"></div>
     <div class="row">
       <input id="customMarker" type="text" placeholder="기타 동작 메모 (예: 안경 접기)">
       <button id="btnCustomMarker">표시</button>
+    </div>
+    <div class="streamBox">
+      <div id="streamInfo" class="small"></div>
+      <p class="small muted">음성 스트림(0x46)은 아래 로그에 시작·끝 요약만 남깁니다. 안경 마이크가 맞는지 귀로 확인할 수 있습니다(소리는 결과 JSON에 넣지 않습니다).</p>
+      <div class="row2">
+        <button id="btnListen" disabled>안경 소리 듣기</button>
+        <button id="btnSaveWav" disabled>소리 WAV 저장</button>
+      </div>
+      <button id="btnStreamStop" class="cautionBtn" disabled><span class="lvl">주의</span> 스트림 중지 (0x56)</button>
+      <div id="audioStatus" class="status"></div>
     </div>
     <div class="counts small" id="signalCount">받은 신호 0개</div>
     <pre id="signalLog" class="log mono"></pre>
