@@ -55,6 +55,7 @@
     <p class="small">서비스 → 항목(characteristic) → 설명자(descriptor) 구조를 읽습니다.</p>
     <button id="btnDiscover" class="big primary" disabled>항목 목록 읽기</button>
     <div id="s2status" class="status"></div>
+    <div id="pathResult" class="pathResult" hidden></div>
     <div id="tree" class="tree mono"></div>
   </section>
 
@@ -98,9 +99,11 @@
     <label class="small" for="writeHex">보낼 값 (hex)</label>
     <input id="writeHex" type="text" class="mono" spellcheck="false" autocomplete="off" placeholder="예: AA 55 01 00">
     <label class="check small"><input id="readAfter" type="checkbox"> 보낸 뒤 이 항목을 다시 읽기 (읽기 가능할 때)</label>
+    <div id="presetWarn" class="presetWarn" hidden></div>
     <button id="btnWrite" class="big warnBtn" disabled>보내기</button>
     <div id="s5status" class="status"></div>
     <h3 class="small">미리 정한 명령 (presets.json)</h3>
+    <p class="small muted"><span class="lvlTag safe">안전</span> 조회만 하는 명령 · <span class="lvlTag caution">주의</span> 안경 상태를 바꾸는 명령(확인창 두 번)</p>
     <div id="presets" class="presets small muted">불러오는 중…</div>
   </section>
 
@@ -116,7 +119,7 @@
     </details>
   </section>
 
-  <footer class="small muted">glasses-ble-probe · 정보는 이 폰 안에서만 다루며 어디로도 보내지 않습니다.</footer>
+  <footer class="small muted">glasses-ble-probe <span id="toolVersion"></span> · 정보는 이 폰 안에서만 다루며 어디로도 보내지 않습니다.</footer>
 </main>
 <script src="app.js"></script>
 </body>
