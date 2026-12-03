@@ -3,9 +3,13 @@
 // 안경 BLE 조사 도구 — 빌드 없는 정적 스크립트.
 // 모든 단계 결과는 `result` 하나에 모아 JSON으로 복사·저장한다.
 
-const TOOL_VERSION = '1.2.0';
+const TOOL_VERSION = '1.3.0';
 const STORAGE_KEY = 'glasses-ble-probe.extraUuids';
 const t0 = performance.now();
+const DANHAI_SERVICE = '0000aa12-0000-1000-8000-00805f9b34fb';
+const DANHAI_WRITE = '0000aa13-0000-1000-8000-00805f9b34fb';
+const DANHAI_NOTIFY = '0000aa14-0000-1000-8000-00805f9b34fb';
+const DANHAI_FILE = '0000aa15-0000-1000-8000-00805f9b34fb';
 
 // ---------- 기본 optionalServices ----------
 // Web Bluetooth는 여기 넣은 서비스만 볼 수 있다. 블록리스트 UUID는 크롬이 조용히 뺀다.
@@ -99,7 +103,7 @@ const NAMES = {
 // ---------- SDK 경로 판별 (앱 분석 결과) ----------
 const PATHS = [
   { id: 'f03', services: ['0000df11-0000-1000-8000-00805f9b34fb'], label: 'CommandSdk 경로(AA 66 프레임)' },
-  { id: 'danhai', services: ['0000aa12-0000-1000-8000-00805f9b34fb'], label: 'DanHai/EyeVue 경로(AB 55 프레임)' },
+  { id: 'danhai', services: [DANHAI_SERVICE], label: 'DanHai/EyeVue 경로(AB 55 프레임)' },
   { id: 'chuanshi', services: ['6c657474-7563-6500-1000-800000000000', '6c657474-7563-65a0-1000-800000000000'], label: 'Chuanshi 경로(43 53 프레임)' },
   { id: 'sxr', services: ['000056ff-0000-1000-8000-00805f9b34fb', '000057ff-0000-1000-8000-00805f9b34fb'], label: 'SXR(JianYun) 경로' },
 ];
@@ -162,7 +166,7 @@ function describeDanhai(cmd, p) {
     case 113: return p.length ? '로컬 음성 ' + (p[0] & 1 ? '끔' : '켬') + ', AI 웨이크업 ' + (p[0] & 2 ? '끔' : '켬') : null;
     case 2: return be16() !== null ? be16() + '초' : null;
     case 64: case 66: return be16();
-    case 37: return printable(p);
+    case 37: case 100: return printable(p);
     case 159: return p.length >= 6 ? 'event ' + p[0] + ', codec ' + p[1] + ', frameBytes ' + p[2] + ', bitpool ' + p[3] + ', frameUs ' + ((p[4] << 8) | p[5]) : null;
     default: return null;
   }
@@ -172,6 +176,20 @@ const FILE_KINDS = { 0x97: '파일 시작', 0x98: '파일 데이터', 0x99: '파
 function printable(bytes) {
   const t = toUtf8(bytes);
   return t && /^[\x20-\x7e -￿]*$/.test(t) ? t : null;
+}
+
+function danhaiSum(cmd, payload) {
+  return (cmd + payload.reduce((sum, byte) => sum + byte, 0)) & 0xFF;
+}
+
+function buildDanhaiFrame(cmd, payload = []) {
+  const len = payload.length + 2;
+  if (len > 0xFFFF) throw new RangeError('DanHai payload가 너무 깁니다');
+  const frame = new Uint8Array(4 + len);
+  frame.set([0xAB, 0x55, len >> 8, len & 0xFF, cmd]);
+  frame.set(payload, 5);
+  frame[frame.length - 1] = danhaiSum(cmd, payload);
+  return frame;
 }
 
 function describeF03(cmd, p) {
@@ -223,17 +241,17 @@ function decodeFrame(charUuid, bytes, direction) {
     return r;
   }
   // DanHai: AB 55(보냄) / AC 55(응답) <lenBE16> <cmd> <payload> <sum8>
-  if (b.length >= 6 && (b[0] === 0xAB || b[0] === 0xAC) && b[1] === 0x55) {
+  if ((b[0] === 0xAB || b[0] === 0xAC) && b[1] === 0x55) {
+    const proto = b[0] === 0xAB ? 'AB55' : 'AC55';
+    if (b.length < 6) return { proto, len: b.length >= 4 ? (b[2] << 8) | b[3] : null, valid: false, warn: '프레임이 너무 짧음' };
     const len = (b[2] << 8) | b[3];
     const cmd = b[4];
     const p = b.slice(5, -1);
-    const sum = (cmd + p.reduce((a, x) => a + x, 0)) & 0xFF;
-    const r = { proto: b[0] === 0xAB ? 'AB55' : 'AC55', cmd, name: (b[0] === 0xAB ? DANHAI_COMMANDS : DANHAI_EVENTS)[cmd] || null, len, payload: toHex(p) };
-    if (b[0] === 0xAC) r.note = describeDanhai(cmd, p);
     const warns = [];
-    // 받는 프레임은 길이 값이 payload+2인 경우가 있다(0x46: 00 2A = 40+2)
-    if (len !== p.length && !(b[0] === 0xAC && len === p.length + 2)) warns.push('길이 불일치(실제 ' + p.length + ')');
-    if (sum !== b[b.length - 1]) warns.push('체크섬 불일치');
+    if (len + 4 !== b.length) warns.push('길이 불일치(cmd·체크섬 포함 실제 ' + (b.length - 4) + ')');
+    if (danhaiSum(cmd, p) !== b[b.length - 1]) warns.push('체크섬 불일치');
+    const r = { proto, cmd, name: (proto === 'AB55' ? DANHAI_COMMANDS : DANHAI_EVENTS)[cmd] || null, len, payload: toHex(p), valid: !warns.length };
+    if (proto === 'AC55' && r.valid) r.note = describeDanhai(cmd, p);
     if (warns.length) r.warn = warns.join(', ');
     return r;
   }
@@ -252,9 +270,10 @@ function safeDecode(charUuid, bytes, direction) {
 }
 
 function formatDecoded(d) {
-  let s = d.proto + ' cmd 0x' + d.cmd.toString(16).toUpperCase().padStart(2, '0') + '(' + d.cmd + ')';
+  let s = d.proto;
+  if (d.cmd !== undefined) s += ' cmd 0x' + d.cmd.toString(16).toUpperCase().padStart(2, '0') + '(' + d.cmd + ')';
   if (d.name) s += ' ' + d.name;
-  s += ' len ' + d.len;
+  if (d.len !== null) s += ' len ' + d.len;
   if (d.payload !== undefined) s += d.payload ? ' [' + d.payload + ']' : ' []';
   if (d.payloadLength !== undefined) s += ' (데이터 ' + d.payloadLength + 'B)';
   if (d.note) s += ' = ' + d.note;
@@ -287,6 +306,7 @@ const result = {
   reads: [],
   subscriptions: [],
   initRuns: [],
+  batteryTests: [],
   audioStream: { note: '오디오 데이터는 넣지 않음(요약만)', totalFrames: 0, sessions: [], lastT: null, notBuffered: 0, decode: null },
   writeTimeouts: [],
   signalLog: [],
@@ -301,6 +321,7 @@ let charEntries = []; // { key, svcUuid, uuid, ch, props }
 let subscribed = []; // { entry, handler }
 let activeMarker = null;
 let wakeLock = null;
+let writeSession = null;
 
 // ---------- 유틸 ----------
 const $ = (id) => document.getElementById(id);
@@ -583,10 +604,12 @@ function appendS1(line) {
 }
 
 async function connect() {
+  const wasConnected = isConnected();
   for (let attempt = 1; attempt <= 3; attempt++) {
     setStatus('s1status', '연결 중… (' + attempt + '/3)');
     try {
       server = await device.gatt.connect();
+      if (!wasConnected) writeSession = { chain: Promise.resolve(), lastEnd: -Infinity, paused: false };
       result.connections.push({ t: nowMs(), at: new Date().toISOString(), event: 'connected', attempt });
       return true;
     } catch (e) {
@@ -603,6 +626,7 @@ async function connect() {
 
 async function reconnect() {
   if (!device) return;
+  if (writeSession?.paused && isConnected()) device.gatt.disconnect();
   await stopNotifications(false);
   charEntries = [];
   const ok = await connect();
@@ -611,11 +635,14 @@ async function reconnect() {
 }
 
 function onDisconnected() {
+  if (isConnected()) return;
+  writeSession = null;
   result.connections.push({ t: nowMs(), at: new Date().toISOString(), event: 'disconnected' });
   result.signalLog.push({ t: nowMs(), at: new Date().toISOString(), type: 'disconnected' });
   appendLogLine(fmtT(nowMs()) + ' ⚠ 연결 끊김');
   setStatus('s1status', '연결이 끊겼습니다. "다시 연결"을 누르세요.', 'err');
-  subscribed = [];
+  stopNotifications(false);
+  releaseWakeLock();
   charEntries = [];
   updateButtons();
   refreshPreview();
@@ -628,6 +655,7 @@ async function teardownDevice() {
   try { if (device.gatt.connected) device.gatt.disconnect(); } catch (e) { /* 무시 */ }
   device = null;
   server = null;
+  writeSession = null;
   charEntries = [];
 }
 
@@ -785,18 +813,38 @@ function renderRead(out, r) {
 }
 
 // ---------- 4. 버튼 신호 기록 ----------
+let notificationsBusy = false;
+
 async function startNotifications() {
+  if (notificationsBusy) return;
   if (!isConnected()) { setStatus('s4status', '연결되어 있지 않습니다.', 'err'); return; }
   const targets = charEntries.filter((c) => c.props.includes('notify') || c.props.includes('indicate'));
   if (!targets.length) { setStatus('s4status', '알림(notify/indicate) 항목이 없습니다. 2단계 결과를 확인하세요.', 'err'); return; }
-  await stopNotifications(false);
+  const danhaiTargets = [DANHAI_NOTIFY, DANHAI_FILE].map((uuid) => findEntry(DANHAI_SERVICE, uuid)).filter((entry) => targets.includes(entry));
+  notificationsBusy = true;
+  updateButtons();
+  try {
+    await stopNotifications(false);
+    await subscribeEntries([...danhaiTargets, ...targets.filter((c) => !danhaiTargets.includes(c))]);
+  } finally {
+    notificationsBusy = false;
+    updateButtons();
+  }
+}
+
+async function subscribeEntries(targets, required = false) {
+  const session = writeSession;
   let ok = 0;
   for (const entry of targets) {
+    if (session !== writeSession || !isConnected()) throw new Error('연결이 끊겼습니다. 연결을 다시 하세요.');
+    if (hasSubscription(entry)) { ok++; continue; }
     const sub = { t: nowMs(), service: entry.svcUuid, characteristic: entry.uuid, ok: false, error: null };
+    result.subscriptions.push(sub);
     const handler = (ev) => onNotify(entry, ev.target.value);
     try {
       entry.ch.addEventListener('characteristicvaluechanged', handler);
       await entry.ch.startNotifications();
+      if (session !== writeSession || !isConnected()) throw new Error('연결이 끊겼습니다. 연결을 다시 하세요.');
       subscribed.push({ entry, handler });
       sub.ok = true;
       ok++;
@@ -804,15 +852,18 @@ async function startNotifications() {
       entry.ch.removeEventListener('characteristicvaluechanged', handler);
       sub.error = e.name + ': ' + e.message;
       logError('startNotifications', e, { service: entry.svcUuid, characteristic: entry.uuid });
+      if (required) throw e;
     }
-    result.subscriptions.push(sub);
   }
   result.signalLog.push({ t: nowMs(), at: new Date().toISOString(), type: 'subscribed', count: ok });
   appendLogLine(fmtT(nowMs()) + ' 구독 시작: ' + ok + '/' + targets.length + '개');
   setStatus('s4status', targets.length + '개 중 ' + ok + '개 구독 중. 동작 버튼을 누른 뒤 안경을 조작하세요.', ok ? 'ok' : 'err');
   requestWakeLock();
-  updateButtons();
   refreshPreview();
+}
+
+function hasSubscription(entry) {
+  return subscribed.some((s) => s.entry.svcUuid === entry.svcUuid && s.entry.uuid === entry.uuid);
 }
 
 async function stopNotifications(updateUi = true) {
@@ -840,9 +891,9 @@ function onNotify(entry, dv) {
   const t = nowMs();
   const rec = { t, at: new Date().toISOString(), type: 'notify', service: entry.svcUuid, characteristic: entry.uuid, hex: toHex(bytes) };
   const decoded = safeDecode(entry.uuid, bytes, 'in');
-  if (isAudioFrame(decoded)) { onAudioFrame(entry, bytes, t); return; }
+  if (entry.uuid === DANHAI_NOTIFY && isAudioFrame(decoded)) { onAudioFrame(entry, bytes, t); return; }
   if (decoded) rec.decoded = decoded;
-  const key = decoded && decoded.proto === 'AC55' && DANHAI_KEY_EVENTS.has(decoded.cmd);
+  const key = entry.uuid === DANHAI_NOTIFY && decoded?.valid && DANHAI_KEY_EVENTS.has(decoded.cmd);
   if (key) rec.key = true;
   if (activeMarker) {
     rec.step = activeMarker;
@@ -850,6 +901,7 @@ function onNotify(entry, dv) {
     updateMarkerCount(activeMarker);
   }
   result.signalLog.push(rec);
+  batteryNotify?.(rec);
   signalCount++;
   $('signalCount').textContent = '받은 신호 ' + signalCount + '개';
   appendLogLine(fmtT(t) + (key ? ' ★' : ' ') + (shortUuid(entry.uuid) ? '0x' + shortUuid(entry.uuid).toUpperCase() : entry.uuid.slice(0, 8)) + ' ← ' + rec.hex +
@@ -951,18 +1003,24 @@ function fillWriteTargets() {
   } else {
     note.hidden = true;
   }
+  updatePresetWarn();
 }
 
-// 실제 쓰기는 모두 여기를 거친다 (쓰기 금지 항목은 여기서 다시 한 번 막는다).
-// 쓰기는 한 번에 하나씩: 앞 쓰기가 끝난 뒤 50ms 이상 쉬고 보내며, 3초 안에 응답이 없으면 기록하고 다음으로 넘어간다.
-// (안경이 쓰기 응답을 끝내 안 주면 ATT 30초 타임아웃으로 연결이 끊기는 것으로 보여 짧게 끊는다)
 const WRITE_GAP_MS = 50;
 const WRITE_TIMEOUT_MS = 3000;
-let writeChain = Promise.resolve();
-let lastWriteEnd = 0;
+const WRITE_PAUSED_MESSAGE = '쓰기 응답이 3초 안에 오지 않아 쓰기를 멈췄습니다. 연결을 다시 하세요.';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function writeModeFor(entry, selected = 'auto') {
+  if (entry.uuid === DANHAI_WRITE) return 'with';
+  if (selected === 'auto') return entry.props.includes('write') ? 'with' : 'without';
+  return selected;
+}
 
 async function doWrite(entry, bytes, mode) {
-  if (mode === 'with') {
+  if (entry.uuid === DANHAI_WRITE) {
+    await entry.ch.writeValueWithResponse(bytes);
+  } else if (mode === 'with') {
     if (entry.ch.writeValueWithResponse) await entry.ch.writeValueWithResponse(bytes);
     else await entry.ch.writeValue(bytes);
   } else {
@@ -974,7 +1032,7 @@ function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      const e = new Error('안경이 ' + (ms / 1000) + '초 안에 쓰기 응답을 주지 않았습니다(무응답)');
+      const e = new Error(WRITE_PAUSED_MESSAGE);
       e.name = 'WriteTimeout';
       reject(e);
     }, ms);
@@ -982,56 +1040,134 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-// 실제 쓰기는 모두 여기를 거친다 (쓰기 금지 항목은 여기서 다시 한 번 막는다).
-function writeBytes(entry, bytes, mode) {
-  const reason = writeBlockReason(entry);
-  if (reason) {
-    const e = new Error(reason);
-    e.name = 'WriteBlocked';
-    return Promise.reject(e);
+function checkWriteSession(session, entry) {
+  if (!session || session !== writeSession || !isConnected() || !charEntries.includes(entry)) {
+    throw new Error('연결이 바뀌었습니다. 연결과 2단계 항목을 다시 확인하세요.');
   }
-  const job = writeChain.then(async () => {
-    const wait = lastWriteEnd + WRITE_GAP_MS - performance.now();
-    if (wait > 0) await sleep(wait);
+  if (session.paused) throw new Error(WRITE_PAUSED_MESSAGE);
+}
+
+function writeBytes(entry, bytes, command, notBefore = 0) {
+  const session = writeSession;
+  Object.assign(command, {
+    id: result.commands.length + 1, queuedT: nowMs(), service: entry.svcUuid, characteristic: entry.uuid,
+    hex: toHex(bytes), mode: writeModeFor(entry, command.mode), ok: false, error: null,
+  });
+  const decoded = safeDecode(entry.uuid, bytes, 'out');
+  if (decoded) command.decoded = decoded;
+  result.commands.push(command);
+  const job = (session?.chain || Promise.resolve()).then(async () => {
+    const reason = writeBlockReason(entry);
+    if (reason) throw new Error(reason);
+    if (entry.uuid === DANHAI_WRITE && decoded?.proto === 'AB55' && !decoded.valid) throw new Error(decoded.warn);
+    checkWriteSession(session, entry);
+    const next = Math.max(notBefore, session.lastEnd + WRITE_GAP_MS);
+    while (performance.now() < next) await sleep(Math.ceil(next - performance.now()));
+    checkWriteSession(session, entry);
+    command.t = nowMs();
+    command.at = new Date().toISOString();
+    const info = { commandId: command.id, service: command.service, characteristic: command.characteristic, hex: command.hex };
+    result.signalLog.push({ ...info, t: command.t, at: command.at, type: 'write', decoded: command.decoded });
+    appendLogLine(fmtT(command.t) + ' → 쓰기 제출 ' + command.hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
     try {
-      await withTimeout(doWrite(entry, bytes, mode), WRITE_TIMEOUT_MS);
+      await withTimeout(doWrite(entry, bytes, command.mode), WRITE_TIMEOUT_MS);
+      command.doneT = nowMs();
+      command.doneAt = new Date().toISOString();
+      command.ok = true;
+      const attResponse = command.mode === 'with';
+      result.signalLog.push({ ...info, t: command.doneT, at: command.doneAt, type: 'write-complete', attResponse });
+      appendLogLine(fmtT(command.doneT) + (attResponse ? ' ✓ ATT 쓰기 완료 ' : ' ✓ 쓰기 완료 ') + command.hex);
     } catch (e) {
       if (e.name === 'WriteTimeout') {
-        result.writeTimeouts.push({ t: nowMs(), characteristic: entry.uuid, hex: toHex(bytes) });
-        appendLogLine(fmtT(nowMs()) + ' ⚠ 쓰기 무응답(3초): ' + toHex(bytes));
+        session.paused = true;
+        const timeout = { ...info, t: nowMs(), at: new Date().toISOString() };
+        result.writeTimeouts.push(timeout);
+        result.signalLog.push({ ...timeout, type: 'write-timeout' });
+        appendLogLine(fmtT(timeout.t) + ' ⚠ ' + command.hex + ' ' + WRITE_PAUSED_MESSAGE);
+        if (session === writeSession) {
+          setStatus('s1status', WRITE_PAUSED_MESSAGE, 'err');
+          updateButtons();
+        }
       }
       throw e;
     } finally {
-      lastWriteEnd = performance.now();
+      session.lastEnd = performance.now();
     }
+  }).catch((e) => {
+    command.error = e.name + ': ' + e.message;
+    throw e;
   });
-  writeChain = job.catch(() => {});
+  if (session) session.chain = job.catch(() => {});
   return job;
 }
 
 // ---------- 안전 초기화 (조회 명령만, presets.json initSequences) ----------
 let initSequences = {};
 let initRunning = false;
+let batteryRunning = false;
+let batteryNotify = null;
+
+function probeBusy() {
+  return initRunning || batteryRunning;
+}
 
 function initSequenceFor(path) {
   if (!path) return null;
-  const m = path.matches.find((x) => initSequences[x.id]);
+  const m = path.matches.find((x) => x.id === 'danhai' && initSequences[x.id]) ||
+    path.matches.find((x) => initSequences[x.id]);
   return m ? { pathId: m.id, seq: initSequences[m.id] } : null;
 }
 
 function updateInitButton() {
   const btn = $('btnSafeInit');
   const found = initSequenceFor(result.detectedPath);
-  btn.disabled = initRunning || !isConnected() || !found;
+  const canProbe = isConnected() && !writeSession?.paused && !probeBusy() && !notificationsBusy;
+  btn.disabled = !canProbe || !found || !findEntry(found.seq.service, found.seq.write);
+  $('btnBatteryTest').disabled = !canProbe || !findEntry(DANHAI_SERVICE, DANHAI_WRITE);
   const hint = $('safeInitHint');
   if (!result.detectedPath) hint.textContent = '2단계에서 경로가 판별되면 켜집니다.';
   else if (!found) hint.textContent = '판별된 경로(' + result.detectedPath.label + ')에는 안전 초기화 순서가 없습니다.';
   else hint.textContent = (PATH_TITLES[found.pathId] || found.pathId) + ': ' + found.seq.steps.map((s) => s.name).join(' → ');
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function prepareDanhaiNotifications(uuids) {
+  const entries = uuids.map((uuid) => {
+    const entry = findEntry(DANHAI_SERVICE, uuid);
+    if (!entry?.props.includes('notify')) throw new Error('알림 항목(0x' + shortUuid(uuid).toUpperCase() + ')을 찾지 못했습니다. 2단계를 다시 하세요.');
+    return entry;
+  });
+  if (entries.every(hasSubscription)) return;
+  if (entries[1] && hasSubscription(entries[1]) && !hasSubscription(entries[0])) await stopNotifications(false);
+  await subscribeEntries(entries, true);
+}
+
+function isDanhaiNotify(record, cmd) {
+  return record.type === 'notify' && record.characteristic === DANHAI_NOTIFY &&
+    record.decoded?.proto === 'AC55' && record.decoded.valid && record.decoded.cmd === cmd;
+}
+
+function collectInitNotifications(run, signals) {
+  if (run.path !== 'danhai') {
+    run.responses = signals.filter((record) => record.type === 'notify');
+    return;
+  }
+  const stepIds = new Set(run.steps.map((step) => step.id));
+  const sentQueries = new Map();
+  for (const record of signals) {
+    if (record.type === 'write' && stepIds.has(record.commandId) && record.decoded?.proto === 'AB55') {
+      sentQueries.set(record.decoded.cmd, record.commandId);
+    }
+    if (isDanhaiNotify(record, 0x45)) {
+      run.stateEvents.push({ ...record, queryCommandId: sentQueries.get(0x45) });
+    } else if ([0x95, 0x64].some((cmd) => isDanhaiNotify(record, cmd))) {
+      const commandId = sentQueries.get(record.decoded.cmd);
+      if (commandId) run.responses.push({ ...record, commandId });
+    }
+  }
+}
 
 async function runSafeInit() {
+  if (probeBusy() || notificationsBusy) return;
   const found = initSequenceFor(result.detectedPath);
   if (!found || !isConnected()) { setStatus('initStatus', '판별된 경로가 없거나 연결되어 있지 않습니다.', 'err'); return; }
   const { pathId, seq } = found;
@@ -1045,54 +1181,106 @@ async function runSafeInit() {
   if (!window.confirm(msg)) { setStatus('initStatus', '취소했습니다.'); return; }
 
   initRunning = true;
-  updateInitButton();
+  updateButtons();
+  const session = writeSession;
+  let run;
+  let signalStart;
   try {
-    // 응답을 받으려면 notify 구독이 먼저다
+    await session?.chain;
+    checkWriteSession(session, entry);
     const notifyUuids = (seq.notify || []).map((u) => canonicalUuid(u));
-    const missing = notifyUuids.filter((u) => !subscribed.some((s) => s.entry.uuid === u));
-    if (missing.length) {
+    if (pathId === 'danhai') {
+      await prepareDanhaiNotifications(notifyUuids);
+    } else if (notifyUuids.some((u) => !subscribed.some((s) => s.entry.uuid === u))) {
       setStatus('initStatus', '응답을 받기 위해 신호 구독부터 시작합니다…');
       await startNotifications();
     }
-    const run = { path: pathId, t: nowMs(), at: new Date().toISOString(), steps: [], responses: [] };
+    checkWriteSession(session, entry);
+    const start = performance.now();
+    signalStart = result.signalLog.length;
+    run = { path: pathId, t: nowMs(), at: new Date().toISOString(), steps: [], responses: [] };
+    if (pathId === 'danhai') run.stateEvents = [];
     result.initRuns.push(run);
     addMarker('안전 초기화 (' + pathId + ')');
-    const mode = entry.props.includes('write') ? 'with' : 'without';
     const gap = seq.intervalMs || 0;
+    let target = start + gap;
     for (let i = 0; i < steps.length; i++) {
-      if (!isConnected()) throw new Error('연결이 끊겼습니다');
+      checkWriteSession(session, entry);
       const s = steps[i];
-      const bytes = parseHex(s.hex);
-      const hex = toHex(bytes);
-      const decoded = safeDecode(entry.uuid, bytes, 'out');
-      const step = { name: s.name, hex, t: nowMs(), ok: false, error: null };
-      const logRec = { t: step.t, at: new Date().toISOString(), type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex, initStep: s.name };
-      if (decoded) logRec.decoded = decoded;
-      result.signalLog.push(logRec);
-      appendLogLine(fmtT(step.t) + ' → 초기화 ' + (i + 1) + '/' + steps.length + ' ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
+      const step = { name: s.name, preset: '안전 초기화: ' + s.name, level: 'safe' };
+      run.steps.push(step);
       setStatus('initStatus', '보내는 중… ' + (i + 1) + '/' + steps.length + ' ' + s.name);
       try {
-        await writeBytes(entry, bytes, mode);
-        step.ok = true;
+        await writeBytes(entry, parseHex(s.hex), step, target);
       } catch (e) {
-        step.error = e.name + ': ' + e.message;
-        logError('safeInit', e, { step: s.name, hex });
+        logError('safeInit', e, { step: s.name, hex: step.hex });
+        if (e.name === 'WriteTimeout' || session.paused) throw e;
       }
-      run.steps.push(step);
-      result.commands.push({ t: step.t, at: logRec.at, service: entry.svcUuid, characteristic: entry.uuid, hex, mode,
-        preset: '안전 초기화: ' + s.name, level: 'safe', ok: step.ok, error: step.error, decoded: decoded || undefined });
-      if (gap) await sleep(gap);
+      target = Math.max(start + (i + 2) * gap, t0 + (step.t ?? nowMs()) + gap);
     }
-    await sleep(1500); // 마지막 응답 대기
-    run.endT = nowMs();
-    run.responses = result.signalLog.filter((r) => r.type === 'notify' && r.t >= run.t && r.t <= run.endT)
-      .map((r) => ({ t: r.t, characteristic: r.characteristic, hex: r.hex, decoded: r.decoded }));
+    await sleep(1500);
+    checkWriteSession(session, entry);
+    collectInitNotifications(run, result.signalLog.slice(signalStart));
     const okCount = run.steps.filter((s) => s.ok).length;
-    setStatus('initStatus', '안전 초기화 끝: ' + okCount + '/' + steps.length + '개 보냄, 응답 ' + run.responses.length + '개 받음.' +
-      (run.responses.length ? '' : '\n응답이 없으면 OS 페어링(본딩) 팝업이 떴는지 확인하고 다시 해 보세요.'), okCount ? 'ok' : 'err');
+    const events = run.stateEvents?.length ? ', 상태 동기화 이벤트 ' + run.stateEvents.length + '개' : '';
+    setStatus('initStatus', '안전 초기화 끝: 쓰기 완료 ' + okCount + '/' + steps.length + '개, 알림 응답 ' + run.responses.length + '개' + events + '.', okCount === steps.length ? 'ok' : 'err');
+  } catch (e) {
+    if (run) {
+      run.error = e.name + ': ' + e.message;
+      collectInitNotifications(run, result.signalLog.slice(signalStart));
+    }
+    throw e;
   } finally {
+    if (run) run.endT = nowMs();
     initRunning = false;
-    updateInitButton();
+    updateButtons();
+    refreshPreview();
+  }
+}
+
+async function runBatteryTest() {
+  if (probeBusy() || notificationsBusy) return;
+  const entry = findEntry(DANHAI_SERVICE, DANHAI_WRITE);
+  if (!entry) throw new Error('DanHai 쓰기 항목(AA13)을 찾지 못했습니다. 2단계를 다시 하세요.');
+  const session = writeSession;
+  checkWriteSession(session, entry);
+  batteryRunning = true;
+  updateButtons();
+  const test = { preset: '배터리 단독 시험', level: 'safe', response: null };
+  result.batteryTests.push(test);
+  let timer;
+  try {
+    setStatus('batteryStatus', '배터리 응답 구독을 준비 중…');
+    await session.chain;
+    checkWriteSession(session, entry);
+    await prepareDanhaiNotifications([DANHAI_NOTIFY]);
+    checkWriteSession(session, entry);
+    const response = new Promise((resolve) => {
+      batteryNotify = (rec) => {
+        if (session !== writeSession || test.t === undefined || test.response) return;
+        if (![0x17, 0x53].some((cmd) => isDanhaiNotify(rec, cmd)) || !rec.decoded.note) return;
+        test.response = { ...rec, afterAtt: test.ok };
+        resolve(test.response);
+      };
+    });
+    await writeBytes(entry, buildDanhaiFrame(0x17, [0]), test);
+    setStatus('batteryStatus', 'ATT 쓰기 완료. 배터리 알림을 기다리는 중…');
+    const noResponse = new Promise((resolve) => { timer = setTimeout(() => resolve(null), 3000); });
+    const received = await Promise.race([response, noResponse]);
+    checkWriteSession(session, entry);
+    if (received) {
+      setStatus('batteryStatus', 'ATT 쓰기 완료 · 배터리 ' + received.decoded.note + ' (' + received.hex + ')', 'ok');
+    } else {
+      setStatus('batteryStatus', 'ATT 쓰기는 완료됐지만 3초 안에 배터리 알림이 오지 않았습니다.', 'err');
+    }
+  } catch (e) {
+    test.error = e.name + ': ' + e.message;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    batteryNotify = null;
+    batteryRunning = false;
+    updateButtons();
     refreshPreview();
   }
 }
@@ -1115,14 +1303,14 @@ function currentPreset(entry, hex) {
 }
 
 async function sendCommand() {
+  if (probeBusy() || notificationsBusy) return;
   const sel = $('writeTarget');
   const entry = charEntries.find((c) => c.key === sel.value);
   if (!entry) { setStatus('s5status', '보낼 항목을 고르세요.', 'err'); return; }
   if (writeBlockReason(entry)) { setStatus('s5status', '⛔ 쓰기 금지: ' + writeBlockReason(entry), 'err'); return; }
   let bytes;
   try { bytes = parseHex($('writeHex').value); } catch (e) { setStatus('s5status', 'hex 오류: ' + e.message, 'err'); return; }
-  let mode = $('writeMode').value;
-  if (mode === 'auto') mode = entry.props.includes('write') ? 'with' : 'without';
+  const mode = writeModeFor(entry, $('writeMode').value);
   const hex = toHex(bytes);
   const preset = currentPreset(entry, hex);
   const caution = preset && preset.level === 'caution';
@@ -1142,21 +1330,12 @@ async function sendCommand() {
   }
   if (!isConnected()) { setStatus('s5status', '연결되어 있지 않습니다.', 'err'); return; }
 
-  const cmd = { t: nowMs(), at: new Date().toISOString(), service: entry.svcUuid, characteristic: entry.uuid, hex, mode,
-    preset: preset ? preset.name : null, level: preset ? preset.level : 'manual', ok: false, error: null };
-  if (decoded) cmd.decoded = decoded;
-  const logRec = { t: cmd.t, at: cmd.at, type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex };
-  if (decoded) logRec.decoded = decoded;
-  result.signalLog.push(logRec);
-  appendLogLine(fmtT(cmd.t) + ' → 보냄 ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
+  const cmd = { mode, preset: preset ? preset.name : null, level: preset ? preset.level : 'manual' };
   try {
-    await writeBytes(entry, bytes, mode);
-    cmd.ok = true;
-    cmd.doneT = nowMs();
-    setStatus('s5status', '보냈습니다 (' + (cmd.doneT - cmd.t) + 'ms). 응답 신호는 4단계 로그에 보입니다' +
+    await writeBytes(entry, bytes, cmd);
+    setStatus('s5status', (mode === 'with' ? 'ATT 쓰기 완료' : '쓰기 완료') + ' (' + (cmd.doneT - cmd.t) + 'ms). 응답 신호는 4단계 로그에 보입니다' +
       (subscribed.length ? '.' : ' — 지금은 구독 중이 아니니 4단계 "신호 구독 시작"을 먼저 하면 응답을 볼 수 있습니다.'), 'ok');
   } catch (e) {
-    cmd.error = e.name + ': ' + e.message;
     logError('write', e, { service: entry.svcUuid, characteristic: entry.uuid, hex });
     setStatus('s5status', '보내기 실패: ' + e.message, 'err');
   }
@@ -1164,7 +1343,6 @@ async function sendCommand() {
     const r = await readOne(entry, 'after-write');
     cmd.readBack = r.error ? { error: r.error } : { hex: r.hex, ascii: r.ascii };
   }
-  result.commands.push(cmd);
   refreshPreview();
 }
 
@@ -1249,6 +1427,11 @@ function applyPreset(p) {
 function updatePresetWarn() {
   const warn = $('presetWarn');
   const entry = charEntries.find((c) => c.key === $('writeTarget').value);
+  const mode = $('writeMode');
+  const danhaiWrite = entry?.uuid === DANHAI_WRITE;
+  if (danhaiWrite) mode.value = 'with';
+  else if (mode.disabled) mode.value = 'auto';
+  mode.disabled = danhaiWrite;
   let hex = null;
   try { hex = toHex(parseHex($('writeHex').value)); } catch (e) { /* 무시 */ }
   const p = entry && hex ? currentPreset(entry, hex) : null;
@@ -1270,7 +1453,7 @@ let streamTimer = null;
 let streamUiTimer = null;
 
 function isAudioFrame(d) {
-  return !!(d && d.proto === 'AC55' && d.cmd === 0x46);
+  return !!(d && d.valid && d.proto === 'AC55' && d.cmd === 0x46);
 }
 
 function onAudioFrame(entry, bytes, t) {
@@ -1445,7 +1628,6 @@ async function saveWav() {
 // ---------- 스트림 중지 (0x56, 주의) ----------
 const STREAM_STOP = {
   name: '음성 스트림 중지(0x56)', path: 'danhai',
-  service: '0000aa12-0000-1000-8000-00805f9b34fb', characteristic: '0000aa13-0000-1000-8000-00805f9b34fb', hex: 'AB 55 00 01 56 00 56',
 };
 
 function streamStopAvailable() {
@@ -1454,36 +1636,23 @@ function streamStopAvailable() {
 }
 
 async function stopStream() {
+  if (probeBusy() || notificationsBusy) return;
   if (!streamStopAvailable()) { setStatus('audioStatus', 'DanHai(AA12) 경로로 연결되어 있을 때만 쓸 수 있습니다.', 'err'); return; }
-  let entry = null;
-  try { entry = findEntry(STREAM_STOP.service, STREAM_STOP.characteristic); } catch (e) { /* 아래에서 안내 */ }
+  const entry = findEntry(DANHAI_SERVICE, DANHAI_WRITE);
   if (!entry) { setStatus('audioStatus', '쓰기 항목(AA13)을 찾지 못했습니다. 2단계를 다시 하세요.', 'err'); return; }
-  const bytes = parseHex(STREAM_STOP.hex);
+  const bytes = buildDanhaiFrame(0x56, [0]);
   const hex = toHex(bytes);
   if (!window.confirm('⚠ [주의 명령] ' + STREAM_STOP.name + '\n안경의 음성인식(마이크 스트림)을 멈춥니다.\n공식 앱이 AI 대화를 끝낼 때 보내는 명령입니다.\n\n값: ' + hex + '\n\n보낼까요?')) {
     setStatus('audioStatus', '취소했습니다.');
     return;
   }
-  const mode = entry.props.includes('write') ? 'with' : 'without';
-  const decoded = safeDecode(entry.uuid, bytes, 'out');
-  const t = nowMs();
-  const at = new Date().toISOString();
-  const logRec = { t, at, type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex };
-  if (decoded) logRec.decoded = decoded;
-  result.signalLog.push(logRec);
-  appendLogLine(fmtT(t) + ' → 보냄 ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
-  const cmd = { t, at, service: entry.svcUuid, characteristic: entry.uuid, hex, mode, preset: STREAM_STOP.name, level: 'caution', ok: false, error: null };
-  if (decoded) cmd.decoded = decoded;
   try {
-    await writeBytes(entry, bytes, mode);
-    cmd.ok = true;
-    setStatus('audioStatus', '보냈습니다. 스트림이 멈추는지 위 요약을 보세요.', 'ok');
+    await writeBytes(entry, bytes, { preset: STREAM_STOP.name, level: 'caution' });
+    setStatus('audioStatus', 'ATT 쓰기 완료. 스트림이 멈추는지 위 요약을 보세요.', 'ok');
   } catch (e) {
-    cmd.error = e.name + ': ' + e.message;
     logError('streamStop', e, { hex });
     setStatus('audioStatus', '보내기 실패: ' + e.message, 'err');
   }
-  result.commands.push(cmd);
   refreshPreview();
 }
 
@@ -1555,16 +1724,18 @@ function saveResult() {
 // ---------- 화면 연결 ----------
 function updateButtons() {
   const conn = isConnected();
-  $('btnDiscover').disabled = !conn;
-  $('btnReadAll').disabled = !conn || !charEntries.some((c) => c.props.includes('read'));
-  $('btnSubscribe').disabled = !conn || !charEntries.some((c) => c.props.includes('notify') || c.props.includes('indicate'));
-  $('btnUnsubscribe').disabled = !subscribed.length;
-  const canWrite = conn && allowedWritableEntries().length > 0;
+  const busy = probeBusy() || notificationsBusy;
+  const canOperate = conn && !busy && !writeSession?.paused;
+  $('btnDiscover').disabled = !canOperate;
+  $('btnReadAll').disabled = !canOperate || !charEntries.some((c) => c.props.includes('read'));
+  $('btnSubscribe').disabled = !canOperate || !charEntries.some((c) => c.props.includes('notify') || c.props.includes('indicate'));
+  $('btnUnsubscribe').disabled = !canOperate || !subscribed.length;
+  const canWrite = canOperate && allowedWritableEntries().length > 0;
   $('btnWrite').disabled = !canWrite;
   $('writeTarget').disabled = !canWrite;
   renderPresets();
   updateInitButton();
-  $('btnStreamStop').disabled = !streamStopAvailable();
+  $('btnStreamStop').disabled = !canOperate || !streamStopAvailable();
 }
 
 function guard(fn, stage, statusId) {
@@ -1623,6 +1794,7 @@ function init() {
   $('btnUnsubscribe').addEventListener('click', guard(() => stopNotifications(true), 'step4-stop', 's4status'));
   $('btnWrite').addEventListener('click', guard(sendCommand, 'step5', 's5status'));
   $('btnSafeInit').addEventListener('click', guard(runSafeInit, 'safeInit', 'initStatus'));
+  $('btnBatteryTest').addEventListener('click', guard(runBatteryTest, 'batteryTest', 'batteryStatus'));
   $('btnListen').addEventListener('click', guard(listenAudio, 'audioListen', 'audioStatus'));
   $('btnSaveWav').addEventListener('click', guard(saveWav, 'audioWav', 'audioStatus'));
   $('btnStreamStop').addEventListener('click', guard(stopStream, 'streamStop', 'audioStatus'));
