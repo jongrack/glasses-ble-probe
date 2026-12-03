@@ -1,2 +1,28 @@
 # glasses-ble-probe
 Genimiro 스마트 안경 BLE 통신 조사용 웹 도구 (Web Bluetooth)
+
+주소: https://jongrack.github.io/glasses-ble-probe/
+
+## 사용법
+1. 안드로이드 폰의 **Chrome**에서 위 주소를 엽니다. 블루투스·위치(근처 기기) 권한을 켭니다.
+2. **Genimiro 앱을 강제 중지**합니다 (설정 → 애플리케이션 → Genimiro → 강제 중지). 안경은 BLE 연결을 하나만 받습니다.
+3. 화면의 1~4단계를 차례로 누릅니다: 안경 찾기 → 항목 목록 → 값 읽기 → 신호 구독 후 동작 버튼을 누르고 안경 조작.
+4. 맨 아래 **결과 복사**(안 되면 **파일로 저장**)로 JSON을 봇에게 전달합니다.
+
+5단계(명령 보내기)는 안경 설정을 바꿀 수 있으니 뜻을 아는 명령만 보내세요. 자동 전송은 없고 보낼 때마다 확인창이 뜹니다.
+
+## 파일
+- `index.html`, `app.js`, `style.css` — 빌드 없는 정적 페이지
+- `presets.json` — 5단계에 버튼으로 보일 명령 목록. 형식:
+  ```json
+  { "version": 1, "presets": [
+    { "name": "예시", "service": "0xAE00", "characteristic": "0xAE01", "hex": "AA 55 01", "withResponse": false, "note": "설명" }
+  ] }
+  ```
+- 찾는 서비스 UUID 기본 목록은 `app.js`의 `DEFAULT_SERVICES`. 화면의 "추가 UUID" 칸으로도 넣을 수 있습니다(폰에 저장됨).
+
+## 알려진 한계
+- Web Bluetooth는 요청 목록(optionalServices)에 넣은 서비스만 보입니다. 안경 전용 서비스 UUID가 목록에 없으면 2단계에 안 나옵니다.
+- HID(0x1812) 등 크롬 차단 목록의 서비스·항목은 볼 수 없습니다.
+- 광고 데이터(watchAdvertisements)는 크롬 실험 기능이라 대부분 "미지원"으로 기록됩니다.
+- 클래식 블루투스(오디오·SPP)는 다루지 못합니다.

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "note": "앱 분석 결과로 채울 명령 목록. service/characteristic은 0xFFE0 같은 16비트 또는 128비트 UUID. withResponse는 true/false/생략(자동).",
+  "presets": []
+}
