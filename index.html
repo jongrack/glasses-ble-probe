@@ -79,8 +79,10 @@
     <div class="initBox">
       <button id="btnSafeInit" class="big" disabled>안전 초기화 (조회 명령만)</button>
       <p id="safeInitHint" class="small muted"></p>
-      <p class="small muted">판별된 경로의 조회 명령을 하나씩(응답 있는 쓰기, 50ms 간격, 3초 넘으면 기록하고 다음으로) 보내고 응답을 기록합니다. 안경 상태를 바꾸는 명령은 없습니다. 초기화 뒤 버튼 동작을 다시 기록해 보세요.</p>
+      <p class="small muted">DanHai 조회는 약 200ms 간격으로 보냅니다. 쓰기 완료와 알림 응답이 로그에 따로 표시됩니다. 쓰기 응답이 3초 안에 오지 않으면 연결을 다시 하세요.</p>
       <div id="initStatus" class="status"></div>
+      <button id="btnBatteryTest" class="big" disabled>배터리 단독 시험</button>
+      <div id="batteryStatus" class="status" role="status"></div>
     </div>
     <div id="markers" class="markers"></div>
     <div class="row">
@@ -138,6 +140,6 @@
 
   <footer class="small muted">glasses-ble-probe <span id="toolVersion"></span> · 정보는 이 폰 안에서만 다루며 어디로도 보내지 않습니다.</footer>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>
