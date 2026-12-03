@@ -1,15 +1,159 @@
 {
-  "version": 2,
-  "note": "path: f03(DF11) | danhai(AA12) | chuanshi | sxr. level: safe=조회만, caution=안경 상태를 바꿈. 2단계에서 판별된 경로의 항목만 화면에서 켜진다. Wi-Fi·초기화·인증 명령은 넣지 않는다.",
+  "version": 3,
+  "note": "path: f03(DF11) | danhai(AA12) | chuanshi | sxr. level: safe=조회만, caution=안경 상태를 바꿈. 2단계에서 판별된 경로의 항목만 화면에서 켜진다. Wi-Fi·공장초기화·인증 명령은 넣지 않는다. initSequences는 '안전 초기화' 버튼이 차례로 보내는 조회 명령(safe:true만 전송).",
   "presets": [
-    { "name": "배터리 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 0D 01 00 00" },
-    { "name": "버전 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 1C 01 00 00" },
-    { "name": "상태 동기화", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 1A 01 00 00" },
-    { "name": "고객/프로젝트 코드 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 56 01 00 00" },
-    { "name": "미디어 개수 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 25 01 00 00" },
-    { "name": "사진 촬영", "path": "f03", "level": "caution", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 0E 01 00 00", "note": "안경 카메라로 사진을 찍는다" },
-    { "name": "배터리 조회", "path": "danhai", "level": "safe", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 17 00 17" },
-    { "name": "장치정보 조회", "path": "danhai", "level": "safe", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 55 00 55" },
-    { "name": "사진 촬영", "path": "danhai", "level": "caution", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 22 00 22", "note": "안경 카메라로 사진을 찍는다" }
-  ]
+    {
+      "name": "배터리 조회",
+      "path": "f03",
+      "level": "safe",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 0D 01 00 00"
+    },
+    {
+      "name": "버전 조회",
+      "path": "f03",
+      "level": "safe",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 1C 01 00 00"
+    },
+    {
+      "name": "상태 동기화",
+      "path": "f03",
+      "level": "safe",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 1A 01 00 00"
+    },
+    {
+      "name": "고객/프로젝트 코드 조회",
+      "path": "f03",
+      "level": "safe",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 56 01 00 00"
+    },
+    {
+      "name": "미디어 개수 조회",
+      "path": "f03",
+      "level": "safe",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 25 01 00 00"
+    },
+    {
+      "name": "사진 촬영",
+      "path": "f03",
+      "level": "caution",
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000df12-0000-1000-8000-00805f9b34fb",
+      "hex": "AA 66 0E 01 00 00",
+      "note": "안경 카메라로 사진을 찍는다"
+    },
+    {
+      "name": "배터리 조회",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 17 00 17"
+    },
+    {
+      "name": "장치정보 조회",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 55 00 55"
+    },
+    {
+      "name": "사진 촬영",
+      "path": "danhai",
+      "level": "caution",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 22 00 22",
+      "note": "안경 카메라로 사진을 찍는다"
+    }
+  ],
+  "initSequences": {
+    "danhai": {
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "write": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "notify": [
+        "0000aa14-0000-1000-8000-00805f9b34fb",
+        "0000aa15-0000-1000-8000-00805f9b34fb"
+      ],
+      "intervalMs": 250,
+      "steps": [
+        {
+          "name": "상태 조회(0x48)",
+          "hex": "AB 55 00 01 48 00 48",
+          "safe": true
+        },
+        {
+          "name": "지원기능(0x95)",
+          "hex": "AB 55 00 01 95 00 95",
+          "safe": true
+        },
+        {
+          "name": "상태동기화(0x45)",
+          "hex": "AB 55 00 01 45 00 45",
+          "safe": true
+        },
+        {
+          "name": "고객코드",
+          "hex": "AB 55 00 02 64 64",
+          "safe": true
+        },
+        {
+          "name": "배터리(0x17)",
+          "hex": "AB 55 00 01 17 00 17",
+          "safe": true
+        },
+        {
+          "name": "버전(0x55)",
+          "hex": "AB 55 00 01 55 00 55",
+          "safe": true
+        }
+      ]
+    },
+    "f03": {
+      "service": "0000df11-0000-1000-8000-00805f9b34fb",
+      "write": "0000df12-0000-1000-8000-00805f9b34fb",
+      "notify": [
+        "0000df13-0000-1000-8000-00805f9b34fb",
+        "0000df14-0000-1000-8000-00805f9b34fb"
+      ],
+      "intervalMs": 250,
+      "steps": [
+        {
+          "name": "상태동기화(0x1A)",
+          "hex": "AA 66 1A 01 00 00",
+          "safe": true
+        },
+        {
+          "name": "버전(0x1C)",
+          "hex": "AA 66 1C 01 00 00",
+          "safe": true
+        },
+        {
+          "name": "고객코드(0x56)",
+          "hex": "AA 66 56 01 00 00",
+          "safe": true
+        },
+        {
+          "name": "배터리(0x0D)",
+          "hex": "AA 66 0D 01 00 00",
+          "safe": true
+        },
+        {
+          "name": "미디어수(0x25)",
+          "hex": "AA 66 25 01 00 00",
+          "safe": true
+        }
+      ]
+    }
+  }
 }
