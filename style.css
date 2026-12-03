@@ -160,3 +160,12 @@ footer { text-align: center; margin-top: 20px; }
   margin: 0 0 8px; padding: 8px; border-radius: 8px; white-space: pre-wrap;
   background: var(--warn-bg); border: 1px solid var(--warn-line);
 }
+.streamBox { margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.streamBox p { margin: 4px 0; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
+.row2 button { min-height: 50px; font-weight: 600; }
+button.cautionBtn {
+  display: block; width: 100%; min-height: 50px; font-weight: 600; margin: 6px 0;
+  border: 2px solid var(--danger-line); color: var(--err);
+}
+button.cautionBtn .lvl { background: var(--danger-line); }

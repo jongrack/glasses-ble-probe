@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "note": "path: f03(DF11) | danhai(AA12) | chuanshi | sxr. level: safe=조회만, caution=안경 상태를 바꿈. 2단계에서 판별된 경로의 항목만 화면에서 켜진다. Wi-Fi·공장초기화·인증 명령은 넣지 않는다. initSequences는 '안전 초기화' 버튼이 차례로 보내는 조회 명령(safe:true만 전송).",
   "presets": [
     {
@@ -52,23 +52,97 @@
       "note": "안경 카메라로 사진을 찍는다"
     },
     {
-      "name": "배터리 조회",
+      "name": "동기화(0x45)",
       "path": "danhai",
       "level": "safe",
       "service": "0000aa12-0000-1000-8000-00805f9b34fb",
       "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
-      "hex": "AB 55 00 01 17 00 17"
+      "hex": "AB 55 00 01 45 00 45",
+      "note": "응답 cmd 69"
     },
     {
-      "name": "장치정보 조회",
+      "name": "배터리 조회(0x17)",
       "path": "danhai",
       "level": "safe",
       "service": "0000aa12-0000-1000-8000-00805f9b34fb",
       "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
-      "hex": "AB 55 00 01 55 00 55"
+      "hex": "AB 55 00 01 17 00 17",
+      "note": "응답 cmd 23 또는 83"
     },
     {
-      "name": "사진 촬영",
+      "name": "버전 조회(0x55)",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 55 00 55",
+      "note": "응답 cmd 85"
+    },
+    {
+      "name": "음성비서 상태(0x71)",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 71 00 71",
+      "note": "응답 cmd 113"
+    },
+    {
+      "name": "볼륨 조회(0x69)",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 69 00 69",
+      "note": "응답 cmd 105"
+    },
+    {
+      "name": "지원기능(0x95)",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 95 00 95",
+      "note": "응답 cmd 149. 스트림이 없을 때 1회"
+    },
+    {
+      "name": "상태 조회(0x48)",
+      "path": "danhai",
+      "level": "safe",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 48 00 48",
+      "note": "응답 없음(앱도 해석 안 함)"
+    },
+    {
+      "name": "음성인식 중지(0x56)",
+      "path": "danhai",
+      "level": "caution",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 56 00 56",
+      "note": "스트림 정상 종료 시도"
+    },
+    {
+      "name": "음성인식 취소(0x49)",
+      "path": "danhai",
+      "level": "caution",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 49 00 49",
+      "note": "0x56이 안 될 때"
+    },
+    {
+      "name": "음성인식 시작(0x57)",
+      "path": "danhai",
+      "level": "caution",
+      "service": "0000aa12-0000-1000-8000-00805f9b34fb",
+      "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb",
+      "hex": "AB 55 00 01 57 00 57",
+      "note": "스트림 시작 시험용"
+    },
+    {
+      "name": "사진 촬영(0x22)",
       "path": "danhai",
       "level": "caution",
       "service": "0000aa12-0000-1000-8000-00805f9b34fb",
@@ -85,26 +159,10 @@
         "0000aa14-0000-1000-8000-00805f9b34fb",
         "0000aa15-0000-1000-8000-00805f9b34fb"
       ],
-      "intervalMs": 250,
       "steps": [
         {
-          "name": "상태 조회(0x48)",
-          "hex": "AB 55 00 01 48 00 48",
-          "safe": true
-        },
-        {
-          "name": "지원기능(0x95)",
-          "hex": "AB 55 00 01 95 00 95",
-          "safe": true
-        },
-        {
-          "name": "상태동기화(0x45)",
+          "name": "동기화(0x45)",
           "hex": "AB 55 00 01 45 00 45",
-          "safe": true
-        },
-        {
-          "name": "고객코드",
-          "hex": "AB 55 00 02 64 64",
           "safe": true
         },
         {
@@ -116,6 +174,16 @@
           "name": "버전(0x55)",
           "hex": "AB 55 00 01 55 00 55",
           "safe": true
+        },
+        {
+          "name": "음성비서 상태(0x71)",
+          "hex": "AB 55 00 01 71 00 71",
+          "safe": true
+        },
+        {
+          "name": "지원기능(0x95, 마지막 1회)",
+          "hex": "AB 55 00 01 95 00 95",
+          "safe": true
         }
       ]
     },
@@ -126,7 +194,6 @@
         "0000df13-0000-1000-8000-00805f9b34fb",
         "0000df14-0000-1000-8000-00805f9b34fb"
       ],
-      "intervalMs": 250,
       "steps": [
         {
           "name": "상태동기화(0x1A)",
