@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>안경 BLE 조사</title>
+  <meta name="description" content="Genimiro 스마트 안경의 BLE 구조와 버튼 신호를 기록하는 조사용 도구">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='16' r='6' fill='none' stroke='%232563eb' stroke-width='3'/%3E%3Ccircle cx='23' cy='16' r='6' fill='none' stroke='%232563eb' stroke-width='3'/%3E%3Cpath d='M15 16h2' stroke='%232563eb' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>안경 BLE 조사</h1>
+    <p class="sub">Genimiro 안경(M89-S-163B)의 블루투스 구조와 버튼 신호를 기록합니다.</p>
+  </header>
+
+  <div id="unsupported" class="card warn" hidden>
+    <h2>이 브라우저는 지원하지 않습니다</h2>
+    <p>Web Bluetooth(<code>navigator.bluetooth</code>)가 없습니다. 안드로이드 폰의 <b>Chrome</b>에서 이 주소를 여세요. (삼성 인터넷·카카오톡 내장 브라우저·iPhone은 안 됩니다.)</p>
+  </div>
+
+  <section class="card">
+    <h2>사용 준비</h2>
+    <ol class="prep">
+      <li>안드로이드 <b>Chrome</b>에서 엽니다.</li>
+      <li>폰의 <b>블루투스</b>와 <b>위치</b>를 켜고, Chrome에 <b>근처 기기</b>(위치) 권한을 허용합니다.</li>
+      <li><b>Genimiro 앱을 강제 종료</b>합니다: 설정 → 애플리케이션 → Genimiro → <b>강제 중지</b>. 안경은 BLE 연결을 하나만 받을 수 있어서, 앱이 붙어 있으면 이 페이지가 연결하지 못합니다.</li>
+      <li>안경을 켜고 폰 가까이 둔 뒤 아래 1단계부터 차례로 누릅니다. 단계가 실패해도 다음 단계로 넘어가도 됩니다.</li>
+    </ol>
+    <p id="envInfo" class="muted"></p>
+  </section>
+
+  <section class="card">
+    <h2>추가 UUID <span class="muted small">(선택)</span></h2>
+    <p class="small">앱 분석으로 찾은 서비스 UUID를 한 줄에 하나씩 넣고 1단계를 다시 누르세요. 예: <code>0xFFE0</code>, <code>ae00</code>, <code>6e400001-b5a3-f393-e0a9-e50e24dcca9e</code></p>
+    <textarea id="extraUuids" rows="3" spellcheck="false" autocomplete="off" placeholder="한 줄에 하나"></textarea>
+    <details class="small">
+      <summary>기본으로 찾는 UUID 목록 보기</summary>
+      <pre id="defaultUuidList" class="mono"></pre>
+    </details>
+  </section>
+
+  <section class="card" id="step1">
+    <h2><span class="num">1</span> 안경 찾기</h2>
+    <p class="small">목록 창이 뜨면 안경 이름(예: M89…, Genimiro…)을 고릅니다. 이름이 없으면 "이름 없는 기기"도 후보입니다.</p>
+    <button id="btnFind" class="big primary">안경 찾기</button>
+    <button id="btnReconnect" class="big" disabled>다시 연결</button>
+    <div id="s1status" class="status"></div>
+    <pre id="s1out" class="out mono"></pre>
+  </section>
+
+  <section class="card" id="step2">
+    <h2><span class="num">2</span> 항목 목록</h2>
+    <p class="small">서비스 → 항목(characteristic) → 설명자(descriptor) 구조를 읽습니다.</p>
+    <button id="btnDiscover" class="big primary" disabled>항목 목록 읽기</button>
+    <div id="s2status" class="status"></div>
+    <div id="tree" class="tree mono"></div>
+  </section>
+
+  <section class="card" id="step3">
+    <h2><span class="num">3</span> 읽기 가능한 값 읽기</h2>
+    <button id="btnReadAll" class="big primary" disabled>값 모두 읽기</button>
+    <div id="s3status" class="status"></div>
+    <div id="readOut" class="reads"></div>
+  </section>
+
+  <section class="card" id="step4">
+    <h2><span class="num">4</span> 버튼 신호 기록</h2>
+    <ol class="small">
+      <li>"신호 구독 시작"을 누릅니다.</li>
+      <li>아래 동작 버튼을 <b>누른 직후</b> 안경에서 그 동작을 합니다. 동작마다 2~3초 간격을 둡니다.</li>
+      <li>끝나면 맨 아래 "결과 복사"를 누릅니다.</li>
+    </ol>
+    <button id="btnSubscribe" class="big primary" disabled>신호 구독 시작</button>
+    <button id="btnUnsubscribe" class="big" disabled>구독 멈춤</button>
+    <div id="s4status" class="status"></div>
+    <div id="markers" class="markers"></div>
+    <div class="row">
+      <input id="customMarker" type="text" placeholder="기타 동작 메모 (예: 안경 접기)">
+      <button id="btnCustomMarker">표시</button>
+    </div>
+    <div class="counts small" id="signalCount">받은 신호 0개</div>
+    <pre id="signalLog" class="log mono"></pre>
+  </section>
+
+  <section class="card danger" id="step5">
+    <h2><span class="num">5</span> 명령 보내기 시험 <span class="badge">주의</span></h2>
+    <p class="warnText">⚠ 안경 설정이 바뀌거나 초기화될 수 있습니다. 뜻을 아는 명령만 보내세요. 이 페이지는 아무것도 자동으로 보내지 않으며, 보낼 때마다 확인창이 뜹니다.</p>
+    <label class="small" for="writeTarget">보낼 항목</label>
+    <select id="writeTarget" disabled><option value="">(2단계를 먼저 하세요)</option></select>
+    <label class="small" for="writeMode">보내는 방식</label>
+    <select id="writeMode">
+      <option value="auto">자동 (항목 속성에 따라)</option>
+      <option value="with">응답 받기 (write)</option>
+      <option value="without">응답 없이 (writeWithoutResponse)</option>
+    </select>
+    <label class="small" for="writeHex">보낼 값 (hex)</label>
+    <input id="writeHex" type="text" class="mono" spellcheck="false" autocomplete="off" placeholder="예: AA 55 01 00">
+    <label class="check small"><input id="readAfter" type="checkbox"> 보낸 뒤 이 항목을 다시 읽기 (읽기 가능할 때)</label>
+    <button id="btnWrite" class="big warnBtn" disabled>보내기</button>
+    <div id="s5status" class="status"></div>
+    <h3 class="small">미리 정한 명령 (presets.json)</h3>
+    <div id="presets" class="presets small muted">불러오는 중…</div>
+  </section>
+
+  <section class="card result">
+    <h2>결과 전달</h2>
+    <p class="small">모든 단계 결과·오류가 하나의 JSON에 모입니다. 복사해서 봇에게 붙여 넣으세요. 복사가 안 되거나 너무 길면 파일로 저장해 보내세요.</p>
+    <button id="btnCopy" class="big primary">결과 복사</button>
+    <button id="btnSave" class="big">파일로 저장 (.json)</button>
+    <div id="resultStatus" class="status"></div>
+    <details>
+      <summary class="small">결과 미리보기</summary>
+      <pre id="resultPreview" class="out mono"></pre>
+    </details>
+  </section>
+
+  <footer class="small muted">glasses-ble-probe · 정보는 이 폰 안에서만 다루며 어디로도 보내지 않습니다.</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
