@@ -154,3 +154,9 @@ footer { text-align: center; margin-top: 20px; }
   margin: 8px 0; padding: 10px; border-radius: 8px; font-weight: 700;
   background: var(--danger-line); color: #fff;
 }
+.initBox { margin: 10px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.initBox p { margin: 4px 0; }
+.blockedNote {
+  margin: 0 0 8px; padding: 8px; border-radius: 8px; white-space: pre-wrap;
+  background: var(--warn-bg); border: 1px solid var(--warn-line);
+}

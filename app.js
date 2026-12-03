@@ -3,7 +3,7 @@
 // 안경 BLE 조사 도구 — 빌드 없는 정적 스크립트.
 // 모든 단계 결과는 `result` 하나에 모아 JSON으로 복사·저장한다.
 
-const TOOL_VERSION = '1.1.0';
+const TOOL_VERSION = '1.1.1';
 const STORAGE_KEY = 'glasses-ble-probe.extraUuids';
 const t0 = performance.now();
 
@@ -257,6 +257,7 @@ const result = {
   servicesNotFound: [],
   reads: [],
   subscriptions: [],
+  initRuns: [],
   signalLog: [],
   commands: [],
   presets: null,
@@ -387,7 +388,7 @@ function interpret(uuid, bytes) {
   if (!s) return null;
   const str = () => toUtf8(bytes).replace(/\0+$/, '');
   switch (s) {
-    case '2a19': return bytes.length ? '배터리 ' + bytes[0] + '%' : null;
+    case '2a19': return bytes.length ? '배터리 ' + bytes[0] + '%' : '빈 값 — 정상입니다. 이 안경은 표준 배터리 항목을 비워 둡니다(배터리는 명령 채널 조회로 확인).';
     case '2a00': return '기기 이름: ' + str();
     case '2a29': return '제조사: ' + str();
     case '2a24': return '모델: ' + str();
@@ -865,21 +866,161 @@ function releaseWakeLock() {
 }
 
 // ---------- 5. 명령 보내기 ----------
+// ---------- 쓰기 금지 항목 ----------
+// Jieli RCSP(AE00/AE01)와 Dialog SUOTA(FEF5)는 펌웨어 업데이트(OTA) 전용이고, RCSP는 네이티브 챌린지-응답 인증이 있다.
+// 잘못 쓰면 안경 펌웨어를 망칠 수 있어 화면·수동 입력 모두 막는다.
+const WRITE_BLOCKED_SERVICES = {
+  '0000ae00-0000-1000-8000-00805f9b34fb': 'Jieli RCSP(AE00)는 펌웨어 업데이트(OTA)·인증 전용입니다. 잘못 쓰면 안경이 고장 날 수 있어 막아 두었습니다.',
+  '0000fef5-0000-1000-8000-00805f9b34fb': 'Dialog SUOTA(FEF5)는 펌웨어 업데이트(OTA) 전용입니다. 잘못 쓰면 안경이 고장 날 수 있어 막아 두었습니다.',
+};
+const WRITE_BLOCKED_CHARS = {
+  '0000ae01-0000-1000-8000-00805f9b34fb': WRITE_BLOCKED_SERVICES['0000ae00-0000-1000-8000-00805f9b34fb'],
+};
+
+function writeBlockReason(entry) {
+  return WRITE_BLOCKED_SERVICES[entry.svcUuid] || WRITE_BLOCKED_CHARS[entry.uuid] || null;
+}
+
 function writableEntries() {
   return charEntries.filter((c) => c.props.includes('write') || c.props.includes('writeWithoutResponse'));
+}
+
+function allowedWritableEntries() {
+  return writableEntries().filter((c) => !writeBlockReason(c));
 }
 
 function fillWriteTargets() {
   const sel = $('writeTarget');
   sel.textContent = '';
   const list = writableEntries();
+  const blocked = list.filter((c) => writeBlockReason(c));
   if (!list.length) {
     sel.appendChild(new Option('(쓰기 가능한 항목 없음)', ''));
-    return;
+  } else if (!allowedWritableEntries().length) {
+    sel.appendChild(new Option('(보낼 수 있는 항목 없음)', ''));
   }
   list.forEach((c) => {
-    sel.appendChild(new Option(uuidLabel(c.svcUuid) + ' / ' + uuidLabel(c.uuid) + ' [' + c.props.filter((p) => p.startsWith('write')).join(',') + ']', c.key));
+    const reason = writeBlockReason(c);
+    const opt = new Option((reason ? '⛔ 쓰기 금지 · ' : '') + uuidLabel(c.svcUuid) + ' / ' + uuidLabel(c.uuid) +
+      ' [' + c.props.filter((p) => p.startsWith('write')).join(',') + ']', c.key);
+    if (reason) opt.disabled = true;
+    sel.appendChild(opt);
   });
+  const first = allowedWritableEntries()[0];
+  sel.value = first ? first.key : '';
+  const note = $('blockedNote');
+  if (blocked.length) {
+    note.textContent = '⛔ 쓰기 금지 ' + blocked.length + '개: ' +
+      blocked.map((c) => uuidLabel(c.svcUuid) + ' / ' + uuidLabel(c.uuid)).join(', ') + '\n' +
+      Array.from(new Set(blocked.map(writeBlockReason))).join('\n');
+    note.hidden = false;
+  } else {
+    note.hidden = true;
+  }
+}
+
+// 실제 쓰기는 모두 여기를 거친다 (쓰기 금지 항목은 여기서 다시 한 번 막는다).
+async function writeBytes(entry, bytes, mode) {
+  const reason = writeBlockReason(entry);
+  if (reason) {
+    const e = new Error(reason);
+    e.name = 'WriteBlocked';
+    throw e;
+  }
+  if (mode === 'with') {
+    if (entry.ch.writeValueWithResponse) await entry.ch.writeValueWithResponse(bytes);
+    else await entry.ch.writeValue(bytes);
+  } else {
+    await entry.ch.writeValueWithoutResponse(bytes);
+  }
+}
+
+// ---------- 안전 초기화 (조회 명령만, presets.json initSequences) ----------
+let initSequences = {};
+let initRunning = false;
+
+function initSequenceFor(path) {
+  if (!path) return null;
+  const m = path.matches.find((x) => initSequences[x.id]);
+  return m ? { pathId: m.id, seq: initSequences[m.id] } : null;
+}
+
+function updateInitButton() {
+  const btn = $('btnSafeInit');
+  const found = initSequenceFor(result.detectedPath);
+  btn.disabled = initRunning || !isConnected() || !found;
+  const hint = $('safeInitHint');
+  if (!result.detectedPath) hint.textContent = '2단계에서 경로가 판별되면 켜집니다.';
+  else if (!found) hint.textContent = '판별된 경로(' + result.detectedPath.label + ')에는 안전 초기화 순서가 없습니다.';
+  else hint.textContent = (PATH_TITLES[found.pathId] || found.pathId) + ': ' + found.seq.steps.map((s) => s.name).join(' → ');
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function runSafeInit() {
+  const found = initSequenceFor(result.detectedPath);
+  if (!found || !isConnected()) { setStatus('initStatus', '판별된 경로가 없거나 연결되어 있지 않습니다.', 'err'); return; }
+  const { pathId, seq } = found;
+  let entry = null;
+  try { entry = findEntry(seq.service, seq.write); } catch (e) { /* 아래에서 안내 */ }
+  if (!entry) { setStatus('initStatus', '쓰기 항목(' + seq.write + ')을 찾지 못했습니다. 2단계를 다시 하세요.', 'err'); return; }
+  if (writeBlockReason(entry)) { setStatus('initStatus', writeBlockReason(entry), 'err'); return; }
+  const steps = seq.steps.filter((s) => s.safe === true);
+  const msg = '안전 초기화: 아래 조회 명령 ' + steps.length + '개를 차례로 보냅니다.\n(안경 상태를 바꾸는 명령은 없습니다)\n\n' +
+    steps.map((s, i) => (i + 1) + '. ' + s.name + '  ' + toHex(parseHex(s.hex))).join('\n');
+  if (!window.confirm(msg)) { setStatus('initStatus', '취소했습니다.'); return; }
+
+  initRunning = true;
+  updateInitButton();
+  try {
+    // 응답을 받으려면 notify 구독이 먼저다
+    const notifyUuids = (seq.notify || []).map((u) => canonicalUuid(u));
+    const missing = notifyUuids.filter((u) => !subscribed.some((s) => s.entry.uuid === u));
+    if (missing.length) {
+      setStatus('initStatus', '응답을 받기 위해 신호 구독부터 시작합니다…');
+      await startNotifications();
+    }
+    const run = { path: pathId, t: nowMs(), at: new Date().toISOString(), steps: [], responses: [] };
+    result.initRuns.push(run);
+    addMarker('안전 초기화 (' + pathId + ')');
+    const mode = entry.props.includes('write') ? 'with' : 'without';
+    const gap = seq.intervalMs || 250;
+    for (let i = 0; i < steps.length; i++) {
+      if (!isConnected()) throw new Error('연결이 끊겼습니다');
+      const s = steps[i];
+      const bytes = parseHex(s.hex);
+      const hex = toHex(bytes);
+      const decoded = safeDecode(entry.uuid, bytes, 'out');
+      const step = { name: s.name, hex, t: nowMs(), ok: false, error: null };
+      const logRec = { t: step.t, at: new Date().toISOString(), type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex, initStep: s.name };
+      if (decoded) logRec.decoded = decoded;
+      result.signalLog.push(logRec);
+      appendLogLine(fmtT(step.t) + ' → 초기화 ' + (i + 1) + '/' + steps.length + ' ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
+      setStatus('initStatus', '보내는 중… ' + (i + 1) + '/' + steps.length + ' ' + s.name);
+      try {
+        await writeBytes(entry, bytes, mode);
+        step.ok = true;
+      } catch (e) {
+        step.error = e.name + ': ' + e.message;
+        logError('safeInit', e, { step: s.name, hex });
+      }
+      run.steps.push(step);
+      result.commands.push({ t: step.t, at: logRec.at, service: entry.svcUuid, characteristic: entry.uuid, hex, mode,
+        preset: '안전 초기화: ' + s.name, level: 'safe', ok: step.ok, error: step.error, decoded: decoded || undefined });
+      await sleep(gap);
+    }
+    await sleep(1500); // 마지막 응답 대기
+    run.endT = nowMs();
+    run.responses = result.signalLog.filter((r) => r.type === 'notify' && r.t >= run.t && r.t <= run.endT)
+      .map((r) => ({ t: r.t, characteristic: r.characteristic, hex: r.hex, decoded: r.decoded }));
+    const okCount = run.steps.filter((s) => s.ok).length;
+    setStatus('initStatus', '안전 초기화 끝: ' + okCount + '/' + steps.length + '개 보냄, 응답 ' + run.responses.length + '개 받음.' +
+      (run.responses.length ? '' : '\n응답이 없으면 OS 페어링(본딩) 팝업이 떴는지 확인하고 다시 해 보세요.'), okCount ? 'ok' : 'err');
+  } finally {
+    initRunning = false;
+    updateInitButton();
+    refreshPreview();
+  }
 }
 
 function findEntry(serviceUuid, charUuid) {
@@ -903,6 +1044,7 @@ async function sendCommand() {
   const sel = $('writeTarget');
   const entry = charEntries.find((c) => c.key === sel.value);
   if (!entry) { setStatus('s5status', '보낼 항목을 고르세요.', 'err'); return; }
+  if (writeBlockReason(entry)) { setStatus('s5status', '⛔ 쓰기 금지: ' + writeBlockReason(entry), 'err'); return; }
   let bytes;
   try { bytes = parseHex($('writeHex').value); } catch (e) { setStatus('s5status', 'hex 오류: ' + e.message, 'err'); return; }
   let mode = $('writeMode').value;
@@ -934,12 +1076,7 @@ async function sendCommand() {
   result.signalLog.push(logRec);
   appendLogLine(fmtT(cmd.t) + ' → 보냄 ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
   try {
-    if (mode === 'with') {
-      if (entry.ch.writeValueWithResponse) await entry.ch.writeValueWithResponse(bytes);
-      else await entry.ch.writeValue(bytes);
-    } else {
-      await entry.ch.writeValueWithoutResponse(bytes);
-    }
+    await writeBytes(entry, bytes, mode);
     cmd.ok = true;
     cmd.doneT = nowMs();
     setStatus('s5status', '보냈습니다 (' + (cmd.doneT - cmd.t) + 'ms). 응답 신호는 4단계 로그에 보입니다' +
@@ -968,6 +1105,7 @@ async function loadPresets() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     presetList = Array.isArray(data) ? data : (data.presets || []);
+    initSequences = (!Array.isArray(data) && data.initSequences) || {};
     result.presets = { count: presetList.length, version: data.version || null };
   } catch (e) {
     presetList = [];
@@ -976,6 +1114,7 @@ async function loadPresets() {
     return;
   }
   renderPresets();
+  updateInitButton();
 }
 
 function presetEnabled(p) {
@@ -1016,6 +1155,7 @@ function renderPresets() {
 function applyPreset(p) {
   let entry = null;
   try { entry = findEntry(p.service, p.characteristic); } catch (e) { /* 아래에서 안내 */ }
+  if (entry && writeBlockReason(entry)) { setStatus('s5status', '⛔ 쓰기 금지: ' + writeBlockReason(entry), 'err'); return; }
   if (!entry) {
     setStatus('s5status', '"' + p.name + '"의 항목(' + p.service + ' / ' + p.characteristic + ')을 찾지 못했습니다. 2단계를 먼저 하거나, 추가 UUID에 서비스를 넣고 1단계부터 다시 하세요.', 'err');
     return;
@@ -1118,10 +1258,11 @@ function updateButtons() {
   $('btnReadAll').disabled = !conn || !charEntries.some((c) => c.props.includes('read'));
   $('btnSubscribe').disabled = !conn || !charEntries.some((c) => c.props.includes('notify') || c.props.includes('indicate'));
   $('btnUnsubscribe').disabled = !subscribed.length;
-  const canWrite = conn && writableEntries().length > 0;
+  const canWrite = conn && allowedWritableEntries().length > 0;
   $('btnWrite').disabled = !canWrite;
   $('writeTarget').disabled = !canWrite;
   renderPresets();
+  updateInitButton();
 }
 
 function guard(fn, stage, statusId) {
@@ -1179,6 +1320,7 @@ function init() {
   $('btnSubscribe').addEventListener('click', guard(startNotifications, 'step4', 's4status'));
   $('btnUnsubscribe').addEventListener('click', guard(() => stopNotifications(true), 'step4-stop', 's4status'));
   $('btnWrite').addEventListener('click', guard(sendCommand, 'step5', 's5status'));
+  $('btnSafeInit').addEventListener('click', guard(runSafeInit, 'safeInit', 'initStatus'));
   $('writeHex').addEventListener('input', updatePresetWarn);
   $('writeTarget').addEventListener('change', updatePresetWarn);
   $('btnCopy').addEventListener('click', guard(copyResult, 'copy', 'resultStatus'));

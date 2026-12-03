@@ -76,6 +76,12 @@
     <button id="btnSubscribe" class="big primary" disabled>신호 구독 시작</button>
     <button id="btnUnsubscribe" class="big" disabled>구독 멈춤</button>
     <div id="s4status" class="status"></div>
+    <div class="initBox">
+      <button id="btnSafeInit" class="big" disabled>안전 초기화 (조회 명령만)</button>
+      <p id="safeInitHint" class="small muted"></p>
+      <p class="small muted">판별된 경로의 조회 명령(상태·지원기능·동기화·고객코드·배터리·버전)을 차례로 보내고 응답을 기록합니다. 안경 상태를 바꾸는 명령은 없습니다. 초기화 뒤 버튼 동작을 다시 기록해 보세요.</p>
+      <div id="initStatus" class="status"></div>
+    </div>
     <div id="markers" class="markers"></div>
     <div class="row">
       <input id="customMarker" type="text" placeholder="기타 동작 메모 (예: 안경 접기)">
@@ -90,6 +96,7 @@
     <p class="warnText">⚠ 안경 설정이 바뀌거나 초기화될 수 있습니다. 뜻을 아는 명령만 보내세요. 이 페이지는 아무것도 자동으로 보내지 않으며, 보낼 때마다 확인창이 뜹니다.</p>
     <label class="small" for="writeTarget">보낼 항목</label>
     <select id="writeTarget" disabled><option value="">(2단계를 먼저 하세요)</option></select>
+    <p id="blockedNote" class="blockedNote small" hidden></p>
     <label class="small" for="writeMode">보내는 방식</label>
     <select id="writeMode">
       <option value="auto">자동 (항목 속성에 따라)</option>
