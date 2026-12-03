@@ -9,14 +9,16 @@ Genimiro 스마트 안경 BLE 통신 조사용 웹 도구 (Web Bluetooth)
 3. 화면의 1~4단계를 차례로 누릅니다: 안경 찾기 → 항목 목록 → 값 읽기 → 신호 구독 후 동작 버튼을 누르고 안경 조작.
 4. 맨 아래 **결과 복사**(안 되면 **파일로 저장**)로 JSON을 봇에게 전달합니다.
 
+2단계 결과 위에 **판별 결과**(어느 통신 경로인지)가 한 줄로 나오고, 4단계 신호 로그에는 알려진 프레임(AA 66 / AC 55 / Jieli RCSP FE DC BA … EF 등)을 해석한 내용이 hex 옆에 붙습니다.
+
 5단계(명령 보내기)는 안경 설정을 바꿀 수 있으니 뜻을 아는 명령만 보내세요. 자동 전송은 없고 보낼 때마다 확인창이 뜹니다.
 
 ## 파일
 - `index.html`, `app.js`, `style.css` — 빌드 없는 정적 페이지
-- `presets.json` — 5단계에 버튼으로 보일 명령 목록. 형식:
+- `presets.json` — 5단계에 버튼으로 보일 명령 목록. 2단계에서 판별된 경로(`path`)와 맞는 것만 켜집니다. `level`이 `caution`이면 빨간 경고와 확인창 두 번. 형식:
   ```json
-  { "version": 1, "presets": [
-    { "name": "예시", "service": "0xAE00", "characteristic": "0xAE01", "hex": "AA 55 01", "withResponse": false, "note": "설명" }
+  { "version": 2, "presets": [
+    { "name": "예시", "path": "f03", "level": "safe", "service": "0000df11-…", "characteristic": "0000df12-…", "hex": "AA 66 0D 01 00 00", "withResponse": false, "note": "설명" }
   ] }
   ```
 - 찾는 서비스 UUID 기본 목록은 `app.js`의 `DEFAULT_SERVICES`. 화면의 "추가 UUID" 칸으로도 넣을 수 있습니다(폰에 저장됨).

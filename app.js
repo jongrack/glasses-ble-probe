@@ -3,13 +3,22 @@
 // 안경 BLE 조사 도구 — 빌드 없는 정적 스크립트.
 // 모든 단계 결과는 `result` 하나에 모아 JSON으로 복사·저장한다.
 
-const TOOL_VERSION = '1.0.0';
+const TOOL_VERSION = '1.1.0';
 const STORAGE_KEY = 'glasses-ble-probe.extraUuids';
 const t0 = performance.now();
 
 // ---------- 기본 optionalServices ----------
 // Web Bluetooth는 여기 넣은 서비스만 볼 수 있다. 블록리스트 UUID는 크롬이 조용히 뺀다.
 const DEFAULT_SERVICES = [
+  // Genimiro 앱 분석에서 나온 서비스 (판별용)
+  ['0000df11-0000-1000-8000-00805f9b34fb', 'Genimiro: CommandSdk 경로 (DF11)'],
+  ['0000aa12-0000-1000-8000-00805f9b34fb', 'Genimiro: DanHai/EyeVue 경로 (AA12)'],
+  ['6c657474-7563-6500-1000-800000000000', 'Genimiro: Chuanshi 경로'],
+  ['6c657474-7563-65a0-1000-800000000000', 'Genimiro: Chuanshi 보조'],
+  ['000056ff-0000-1000-8000-00805f9b34fb', 'Genimiro: SXR(JianYun) 경로'],
+  ['000057ff-0000-1000-8000-00805f9b34fb', 'Genimiro: SXR(JianYun) 보조'],
+  ['0000ffe9-0000-1000-8000-00805f9b34fb', 'Genimiro: SXR 보조(용도 미확인)'],
+  ['0000fef5-0000-1000-8000-00805f9b34fb', 'Dialog SUOTA (OTA)'],
   // 표준
   ['generic_access', '표준: Generic Access (0x1800)'],
   ['generic_attribute', '표준: Generic Attribute (0x1801)'],
@@ -23,7 +32,7 @@ const DEFAULT_SERVICES = [
   [0x184E, '표준: Audio Stream Control (LE Audio)'],
   // 저가 BLE 칩에서 흔한 16비트 벤더 서비스
   [0xFFE0, 'HM-10/CC254x 시리얼'],
-  [0xFFE5, 'CC254x 쓰기'],
+  [0xFFE5, 'CC254x 쓰기 / Genimiro SXR 보조'],
   [0xFFF0, '중국산 모듈 공통'],
   [0xFFF5, '중국산 모듈 공통'],
   [0xFF00, '벤더 공통'],
@@ -46,7 +55,7 @@ const DEFAULT_SERVICES = [
   [0xFD00, '벤더'],
   [0xFD01, '벤더'],
   [0xFDA0, '벤더'],
-  [0xAE00, 'Jieli(JL) RCSP'],
+  [0xAE00, 'Jieli(JL) RCSP (Genimiro OTA)'],
   [0xAE30, 'Jieli(JL) 데이터'],
   [0xAE3A, 'Jieli(JL) 계열'],
   [0xAE40, 'Jieli(JL) 계열'],
@@ -81,7 +90,148 @@ const NAMES = {
   '2a2a': '규격 인증 정보', '2a50': 'PnP ID',
   '2900': 'Extended Properties', '2901': '사용자 설명', '2902': '알림 설정(CCCD)', '2903': 'SCCD',
   '2904': '표시 형식', '2905': 'Aggregate Format',
+  'df11': 'CommandSdk 서비스', 'df12': '명령 쓰기', 'df13': '명령 응답·이벤트', 'df14': '파일(AI 사진)',
+  'aa12': 'DanHai 서비스', 'aa13': '명령 쓰기', 'aa14': '명령 응답·이벤트', 'aa15': '파일(AI 사진)',
+  '56ff': 'SXR 서비스', '57ff': 'SXR 보조', '33f3': 'SXR 쓰기', '33f4': 'SXR 수신', '33f5': 'SXR 보조 쓰기', '33f6': 'SXR 보조 수신',
+  'ae00': 'Jieli RCSP', 'ae01': 'RCSP 쓰기', 'ae02': 'RCSP notify', 'fef5': 'Dialog SUOTA',
 };
+
+// ---------- SDK 경로 판별 (앱 분석 결과) ----------
+const PATHS = [
+  { id: 'f03', services: ['0000df11-0000-1000-8000-00805f9b34fb'], label: 'CommandSdk 경로(AA 66 프레임)' },
+  { id: 'danhai', services: ['0000aa12-0000-1000-8000-00805f9b34fb'], label: 'DanHai/EyeVue 경로(AB 55 프레임)' },
+  { id: 'chuanshi', services: ['6c657474-7563-6500-1000-800000000000', '6c657474-7563-65a0-1000-800000000000'], label: 'Chuanshi 경로(43 53 프레임)' },
+  { id: 'sxr', services: ['000056ff-0000-1000-8000-00805f9b34fb', '000057ff-0000-1000-8000-00805f9b34fb'], label: 'SXR(JianYun) 경로' },
+];
+const PATH_NONE_LABEL = '커스텀 서비스 없음 — 클래식 SPP 경로일 수 있음(웹으로는 못 봄)';
+const JIELI_SERVICE = '0000ae00-0000-1000-8000-00805f9b34fb';
+
+function detectPath(serviceUuids) {
+  const found = new Set(serviceUuids);
+  const matches = PATHS.filter((p) => p.services.some((u) => found.has(u)))
+    .map((p) => ({ id: p.id, label: p.label, matchedServices: p.services.filter((u) => found.has(u)) }));
+  const r = matches.length
+    ? { id: matches[0].id, label: matches.map((m) => m.label).join(' + '), matches }
+    : { id: 'none', label: PATH_NONE_LABEL, matches: [] };
+  r.jieliRcsp = found.has(JIELI_SERVICE);
+  return r;
+}
+
+// ---------- 알려진 프레임 해석 ----------
+const F03_EVENTS = {
+  2: '녹화 시간', 3: '착용 상태', 5: '제스처: 앞 스와이프', 6: '제스처: 뒤 스와이프', 7: '제스처: 탭',
+  8: '제스처: 더블탭', 9: '제스처: 트리플탭', 11: '공장초기화 완료', 12: '용량', 13: '배터리', 26: '상태 동기화',
+  27: '장치 상태', 28: '버전', 29: 'AI 대화 시작/취소', 30: '마이크 음성(Opus)', 31: '음성 취소', 36: 'Wi-Fi SSID',
+  37: '미디어 개수', 42: '카메라 방향', 43: 'Wi-Fi IP', 44: 'EQ', 45: 'EQ', 46: '좌/우 제스처', 47: '좌/우 제스처',
+  48: '좌/우 제스처', 49: '좌/우 제스처', 50: '좌/우 제스처', 52: '좌우 제스처 설정', 64: '볼륨', 66: '미디어 개수',
+  86: '고객/프로젝트 코드',
+};
+const F03_COMMANDS = {
+  12: '용량 조회', 13: '배터리 조회', 14: '사진 촬영', 15: '영상 시작', 16: '영상 종료', 21: '녹음', 26: '상태 동기화',
+  27: '장치 상태', 28: '버전 조회', 37: '미디어 개수', 45: 'EQ 조회', 64: '볼륨 조회', 86: '고객/프로젝트 코드',
+};
+const DANHAI_EVENTS = {
+  7: '제스처', 8: '제스처', 9: '제스처', 16: '제스처', 17: '제스처', 23: '배터리', 37: 'Wi-Fi SSID', 64: '미디어 개수',
+  66: '미디어 개수', 69: '촬영·녹화·녹음 상태', 70: '음성 데이터', 73: '취소', 81: 'AI 취소', 83: '배터리', 85: '버전',
+  151: 'AI 시작', 153: '음성 끝',
+};
+const DANHAI_COMMANDS = {
+  23: '배터리 조회', 34: '사진 촬영', 35: '영상 시작', 36: '영상 종료', 64: '미디어 개수', 69: '상태 동기화',
+  85: '장치정보 조회', 105: '볼륨 조회', 149: '지원 기능 조회',
+};
+const FILE_KINDS = { 0x97: '파일 시작', 0x98: '파일 데이터', 0x99: '파일 끝' };
+
+function printable(bytes) {
+  const t = toUtf8(bytes);
+  return t && /^[\x20-\x7e -￿]*$/.test(t) ? t : null;
+}
+
+function describeF03(cmd, p) {
+  switch (cmd) {
+    case 13: return p.length ? p[0] + '%' + (p.length > 1 ? (p[1] === 1 ? ' 충전 중' : ' 충전 안 함') : '') : null;
+    case 29: return p.length ? (p[0] === 1 ? '시작' : p[0] === 0 ? '취소' : null) : null;
+    case 28: return p.length >= 7 ? 'BT ' + p[0] + '.' + p[1] + '.' + p[2] + ', ISP ' + p[3] + '.' + p[4] + '.' + p[5] + ', 장치 ' + p[6] : null;
+    case 2: case 37: case 66: return p.length >= 2 ? String(u16(p, 0)) : null;
+    case 3: return p.length ? (p[0] ? '착용' : '벗음') : null;
+    case 26: return p.length >= 3 ? '녹음 ' + (p[1] ? '중' : '아님') + ', 녹화 ' + (p[2] ? '중' : '아님') : null;
+    case 36: case 43: case 86: return printable(p);
+    default: return null;
+  }
+}
+
+// 반환: { proto, cmd, name, len, payload, note, warn } 또는 null (해석 못 함 — hex만 남긴다)
+function decodeFrame(charUuid, bytes, direction) {
+  const short = shortUuid(charUuid);
+  const b = bytes;
+  // Jieli RCSP: FE DC BA <flag> <opCode> <lenBE16> <payload> EF
+  // flag bit7 = 명령(1)/응답(0), bit6 = 응답 필요. 명령 payload = [sn, ...], 응답 payload = [status, sn, ...]
+  if (b.length >= 8 && b[0] === 0xFE && b[1] === 0xDC && b[2] === 0xBA) {
+    const flag = b[3];
+    const len = (b[5] << 8) | b[6];
+    const isCmd = !!(flag & 0x80);
+    const end = b.length - 1;
+    const p = b.slice(7, b[end] === 0xEF ? end : b.length);
+    const r = { proto: 'RCSP', cmd: b[4], name: (isCmd ? '명령' : '응답') + (flag & 0x40 ? '·응답요청' : ''), len, payload: toHex(p) };
+    if (isCmd && p.length) r.note = 'sn ' + p[0];
+    else if (!isCmd && p.length >= 2) r.note = 'status ' + p[0] + ', sn ' + p[1];
+    const warns = [];
+    if (b[end] !== 0xEF) warns.push('끝 바이트 EF 없음(조각일 수 있음)');
+    if (len !== p.length) warns.push('길이 불일치(실제 ' + p.length + ')');
+    if (warns.length) r.warn = warns.join(', ');
+    return r;
+  }
+  // 파일 채널 (DF14 / AA15): b[2]=종류, b[3..4]=길이 LE
+  if ((short === 'df14' || short === 'aa15') && b.length >= 5 && FILE_KINDS[b[2]]) {
+    return { proto: short.toUpperCase(), cmd: b[2], name: FILE_KINDS[b[2]], len: b[3] | (b[4] << 8), payloadLength: b.length - 5 };
+  }
+  // CommandSdk: AA 66 <cmd> <lenLE16> <payload>
+  if (b.length >= 5 && b[0] === 0xAA && b[1] === 0x66) {
+    const cmd = b[2];
+    const len = b[3] | (b[4] << 8);
+    const p = b.slice(5);
+    const r = { proto: 'AA66', cmd, name: (direction === 'out' ? F03_COMMANDS : F03_EVENTS)[cmd] || null, len, payload: toHex(p) };
+    if (direction !== 'out') r.note = describeF03(cmd, p);
+    if (len !== p.length) r.warn = '길이 불일치(실제 ' + p.length + ')';
+    return r;
+  }
+  // DanHai: AB 55(보냄) / AC 55(응답) <lenBE16> <cmd> <payload> <sum8>
+  if (b.length >= 6 && (b[0] === 0xAB || b[0] === 0xAC) && b[1] === 0x55) {
+    const len = (b[2] << 8) | b[3];
+    const cmd = b[4];
+    const p = b.slice(5, -1);
+    const sum = (cmd + p.reduce((a, x) => a + x, 0)) & 0xFF;
+    const r = { proto: b[0] === 0xAB ? 'AB55' : 'AC55', cmd, name: (b[0] === 0xAB ? DANHAI_COMMANDS : DANHAI_EVENTS)[cmd] || null, len, payload: toHex(p) };
+    if ((cmd === 23 || cmd === 83) && b[0] === 0xAC && p.length) r.note = p[0] + '%';
+    const warns = [];
+    if (len !== p.length) warns.push('길이 불일치(실제 ' + p.length + ')');
+    if (sum !== b[b.length - 1]) warns.push('체크섬 불일치');
+    if (warns.length) r.warn = warns.join(', ');
+    return r;
+  }
+  // Chuanshi: 43 53 C0 01 <lenLE16> 00 00 <cmd> <plen> <payload>
+  if (b.length >= 10 && b[0] === 0x43 && b[1] === 0x53) {
+    const p = b.slice(10);
+    const r = { proto: '4353', cmd: b[8], name: null, len: b[9], payload: toHex(p) };
+    if (b[9] !== p.length) r.warn = '길이 불일치(실제 ' + p.length + ')';
+    return r;
+  }
+  return null;
+}
+
+function safeDecode(charUuid, bytes, direction) {
+  try { return decodeFrame(charUuid, bytes, direction); } catch (e) { return null; }
+}
+
+function formatDecoded(d) {
+  let s = d.proto + ' cmd 0x' + d.cmd.toString(16).toUpperCase().padStart(2, '0') + '(' + d.cmd + ')';
+  if (d.name) s += ' ' + d.name;
+  s += ' len ' + d.len;
+  if (d.payload !== undefined) s += d.payload ? ' [' + d.payload + ']' : ' []';
+  if (d.payloadLength !== undefined) s += ' (데이터 ' + d.payloadLength + 'B)';
+  if (d.note) s += ' = ' + d.note;
+  if (d.warn) s += ' ⚠ ' + d.warn;
+  return s;
+}
 
 const MARKERS = [
   '앞 버튼 1번', '앞 버튼 2번', '앞 버튼 3번',
@@ -103,6 +253,7 @@ const result = {
   connections: [],
   advertisements: { supported: null, events: [], error: null },
   services: [],
+  detectedPath: null,
   servicesNotFound: [],
   reads: [],
   subscriptions: [],
@@ -458,17 +609,20 @@ async function discover() {
   tree.textContent = '';
   charEntries = [];
   result.services = [];
+  showPath(null);
 
   let services;
   try {
     services = await server.getPrimaryServices();
   } catch (e) {
     logError('getPrimaryServices', e);
+    if (e.name === 'NotFoundError') showPath(detectPath([]));
     setStatus('s2status', '서비스 목록 실패: ' + e.message + (e.name === 'NotFoundError' ? '\n찾는 UUID 목록에 안경 서비스가 없을 수 있습니다. 추가 UUID를 넣고 1단계를 다시 하세요.' : ''), 'err');
     refreshPreview();
     return;
   }
 
+  showPath(detectPath(services.map((x) => x.uuid)));
   let nChars = 0;
   for (const svc of services) {
     const sRec = { uuid: svc.uuid, label: uuidLabel(svc.uuid), isPrimary: svc.isPrimary, characteristics: [], error: null };
@@ -528,6 +682,18 @@ async function discover() {
   fillWriteTargets();
   updateButtons();
   refreshPreview();
+}
+
+function showPath(path) {
+  result.detectedPath = path;
+  const box = $('pathResult');
+  if (!path) { box.hidden = true; renderPresets(); return; }
+  let text = '판별 결과: ' + path.label;
+  if (path.jieliRcsp) text += '\n참고: Jieli RCSP(0xAE00)가 보입니다 — Jieli 칩. 해당 notify는 RCSP 형식으로 해석해 표시합니다.';
+  box.textContent = text;
+  box.className = 'pathResult' + (path.id === 'none' ? ' none' : '');
+  box.hidden = false;
+  renderPresets();
 }
 
 function el(tag, cls, text) {
@@ -641,6 +807,8 @@ function onNotify(entry, dv) {
   const bytes = bytesOf(dv);
   const t = nowMs();
   const rec = { t, at: new Date().toISOString(), type: 'notify', service: entry.svcUuid, characteristic: entry.uuid, hex: toHex(bytes) };
+  const decoded = safeDecode(entry.uuid, bytes, 'in');
+  if (decoded) rec.decoded = decoded;
   if (activeMarker) {
     rec.step = activeMarker;
     markerCounts[activeMarker] = (markerCounts[activeMarker] || 0) + 1;
@@ -649,7 +817,8 @@ function onNotify(entry, dv) {
   result.signalLog.push(rec);
   signalCount++;
   $('signalCount').textContent = '받은 신호 ' + signalCount + '개';
-  appendLogLine(fmtT(t) + ' ' + (shortUuid(entry.uuid) ? '0x' + shortUuid(entry.uuid).toUpperCase() : entry.uuid.slice(0, 8)) + ' ← ' + rec.hex);
+  appendLogLine(fmtT(t) + ' ' + (shortUuid(entry.uuid) ? '0x' + shortUuid(entry.uuid).toUpperCase() : entry.uuid.slice(0, 8)) + ' ← ' + rec.hex +
+    (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
   schedulePreview();
 }
 
@@ -719,6 +888,17 @@ function findEntry(serviceUuid, charUuid) {
   return charEntries.find((e) => e.svcUuid === s && e.uuid === c);
 }
 
+// 프리셋을 고른 뒤 항목·값을 바꾸지 않았을 때만 그 프리셋으로 본다 (주의 등급 판단용).
+let pendingPreset = null;
+
+function currentPreset(entry, hex) {
+  if (pendingPreset && pendingPreset.key === entry.key && pendingPreset.hex === hex) return pendingPreset.preset;
+  // 손으로 입력했어도 프리셋과 같은 항목·값이면 그 등급(주의 확인 두 번)을 따른다
+  return presetList.find((p) => {
+    try { return findEntry(p.service, p.characteristic) === entry && toHex(parseHex(p.hex)) === hex; } catch (e) { return false; }
+  }) || null;
+}
+
 async function sendCommand() {
   const sel = $('writeTarget');
   const entry = charEntries.find((c) => c.key === sel.value);
@@ -728,19 +908,31 @@ async function sendCommand() {
   let mode = $('writeMode').value;
   if (mode === 'auto') mode = entry.props.includes('write') ? 'with' : 'without';
   const hex = toHex(bytes);
+  const preset = currentPreset(entry, hex);
+  const caution = preset && preset.level === 'caution';
+  const decoded = safeDecode(entry.uuid, bytes, 'out');
   const label = uuidLabel(entry.svcUuid) + ' / ' + uuidLabel(entry.uuid);
-  const msg = '이 명령을 안경에 보낼까요?\n\n항목: ' + label + '\n값: ' + hex + ' (' + bytes.length + '바이트)\n방식: ' +
+  const msg = (caution ? '⚠ [주의 명령] ' + preset.name + '\n안경 상태가 바뀝니다.\n\n' : preset ? '[안전] ' + preset.name + '\n\n' : '') +
+    '이 명령을 안경에 보낼까요?\n\n항목: ' + label + '\n값: ' + hex + ' (' + bytes.length + '바이트)' +
+    (decoded ? '\n해석: ' + formatDecoded(decoded) : '') + '\n방식: ' +
     (mode === 'with' ? '응답 받기' : '응답 없이') + '\n\n⚠ 안경 설정이 바뀌거나 초기화될 수 있습니다.';
   if (!window.confirm(msg)) {
+    setStatus('s5status', '취소했습니다.');
+    return;
+  }
+  if (caution && !window.confirm('한 번 더 확인합니다.\n\n"' + preset.name + '" 명령을 정말 보낼까요?\n(되돌릴 수 없을 수 있습니다)')) {
     setStatus('s5status', '취소했습니다.');
     return;
   }
   if (!isConnected()) { setStatus('s5status', '연결되어 있지 않습니다.', 'err'); return; }
 
   const cmd = { t: nowMs(), at: new Date().toISOString(), service: entry.svcUuid, characteristic: entry.uuid, hex, mode,
-    preset: $('writeHex').dataset.preset || null, ok: false, error: null };
-  result.signalLog.push({ t: cmd.t, at: cmd.at, type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex });
-  appendLogLine(fmtT(cmd.t) + ' → 보냄 ' + hex);
+    preset: preset ? preset.name : null, level: preset ? preset.level : 'manual', ok: false, error: null };
+  if (decoded) cmd.decoded = decoded;
+  const logRec = { t: cmd.t, at: cmd.at, type: 'write', service: entry.svcUuid, characteristic: entry.uuid, hex };
+  if (decoded) logRec.decoded = decoded;
+  result.signalLog.push(logRec);
+  appendLogLine(fmtT(cmd.t) + ' → 보냄 ' + hex + (decoded ? '  ⟨' + formatDecoded(decoded) + '⟩' : ''));
   try {
     if (mode === 'with') {
       if (entry.ch.writeValueWithResponse) await entry.ch.writeValueWithResponse(bytes);
@@ -765,30 +957,60 @@ async function sendCommand() {
   refreshPreview();
 }
 
+// ---------- 프리셋 ----------
+// presets.json 항목: { name, path, level: "safe"|"caution", service, characteristic, hex, withResponse?, note? }
+let presetList = [];
+const PATH_TITLES = { f03: 'CommandSdk (DF11)', danhai: 'DanHai/EyeVue (AA12)', chuanshi: 'Chuanshi', sxr: 'SXR (JianYun)' };
+
 async function loadPresets() {
-  const box = $('presets');
   try {
     const res = await fetch('presets.json', { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    const list = Array.isArray(data) ? data : (data.presets || []);
-    result.presets = { count: list.length, version: data.version || null };
-    box.textContent = '';
-    if (!list.length) {
-      box.textContent = '아직 등록된 명령이 없습니다. (앱 분석 후 채울 예정)';
-      return;
-    }
-    list.forEach((p) => {
-      const b = el('button', '', p.name || p.hex);
+    presetList = Array.isArray(data) ? data : (data.presets || []);
+    result.presets = { count: presetList.length, version: data.version || null };
+  } catch (e) {
+    presetList = [];
+    result.presets = { error: e.message };
+    $('presets').textContent = 'presets.json을 불러오지 못했습니다: ' + e.message;
+    return;
+  }
+  renderPresets();
+}
+
+function presetEnabled(p) {
+  const path = result.detectedPath;
+  return !!(path && isConnected() && path.matches.some((m) => m.id === p.path));
+}
+
+function renderPresets() {
+  const box = $('presets');
+  if (!box || result.presets === null || result.presets.error) return;
+  box.textContent = '';
+  if (!presetList.length) {
+    box.textContent = '아직 등록된 명령이 없습니다.';
+    return;
+  }
+  const path = result.detectedPath;
+  box.appendChild(el('p', 'small muted', !path
+    ? '2단계에서 경로가 판별되면 맞는 명령만 켜집니다.'
+    : path.id === 'none' ? '판별된 경로가 없어 모든 명령이 꺼져 있습니다.' : '판별된 경로(' + path.label + ')의 명령만 켜집니다.'));
+  const groups = {};
+  presetList.forEach((p) => { (groups[p.path] = groups[p.path] || []).push(p); });
+  Object.keys(groups).forEach((pathId) => {
+    box.appendChild(el('div', 'presetGroup', PATH_TITLES[pathId] || pathId));
+    groups[pathId].forEach((p) => {
+      const caution = p.level === 'caution';
+      const b = el('button', 'preset ' + (caution ? 'caution' : 'safe'));
       b.type = 'button';
+      b.appendChild(el('span', 'lvl', caution ? '주의' : '안전'));
+      b.appendChild(document.createTextNode(' ' + (p.name || p.hex)));
       if (p.note) b.title = p.note;
+      b.disabled = !presetEnabled(p);
       b.addEventListener('click', () => applyPreset(p));
       box.appendChild(b);
     });
-  } catch (e) {
-    result.presets = { error: e.message };
-    box.textContent = 'presets.json을 불러오지 못했습니다: ' + e.message;
-  }
+  });
 }
 
 function applyPreset(p) {
@@ -798,13 +1020,30 @@ function applyPreset(p) {
     setStatus('s5status', '"' + p.name + '"의 항목(' + p.service + ' / ' + p.characteristic + ')을 찾지 못했습니다. 2단계를 먼저 하거나, 추가 UUID에 서비스를 넣고 1단계부터 다시 하세요.', 'err');
     return;
   }
+  let hex;
+  try { hex = toHex(parseHex(p.hex)); } catch (e) { setStatus('s5status', '프리셋 hex 오류: ' + e.message, 'err'); return; }
   $('writeTarget').value = entry.key;
-  $('writeHex').value = p.hex;
-  $('writeHex').dataset.preset = p.name || '';
+  $('writeHex').value = hex;
+  pendingPreset = { preset: p, key: entry.key, hex };
   if (p.withResponse === true) $('writeMode').value = 'with';
   else if (p.withResponse === false) $('writeMode').value = 'without';
   else $('writeMode').value = 'auto';
+  updatePresetWarn();
   setStatus('s5status', '"' + p.name + '" 값을 채웠습니다. 확인 후 "보내기"를 누르세요.' + (p.note ? '\n메모: ' + p.note : ''));
+}
+
+function updatePresetWarn() {
+  const warn = $('presetWarn');
+  const entry = charEntries.find((c) => c.key === $('writeTarget').value);
+  let hex = null;
+  try { hex = toHex(parseHex($('writeHex').value)); } catch (e) { /* 무시 */ }
+  const p = entry && hex ? currentPreset(entry, hex) : null;
+  if (p && p.level === 'caution') {
+    warn.textContent = '⚠ 주의 명령: "' + p.name + '" — 안경 상태가 바뀝니다(예: 사진이 찍힘). 보낼 때 확인창이 두 번 뜹니다.';
+    warn.hidden = false;
+  } else {
+    warn.hidden = true;
+  }
 }
 
 // ---------- 결과 ----------
@@ -882,6 +1121,7 @@ function updateButtons() {
   const canWrite = conn && writableEntries().length > 0;
   $('btnWrite').disabled = !canWrite;
   $('writeTarget').disabled = !canWrite;
+  renderPresets();
 }
 
 function guard(fn, stage, statusId) {
@@ -899,6 +1139,7 @@ function guard(fn, stage, statusId) {
 
 function init() {
   const supported = !!navigator.bluetooth;
+  $('toolVersion').textContent = 'v' + TOOL_VERSION;
   $('unsupported').hidden = supported;
   $('envInfo').textContent = 'Web Bluetooth: ' + (supported ? '있음' : '없음') +
     ' · 광고 데이터(watchAdvertisements): ' + (result.browser.hasWatchAdvertisements ? '있음' : '없음(건너뜀)') +
@@ -938,7 +1179,8 @@ function init() {
   $('btnSubscribe').addEventListener('click', guard(startNotifications, 'step4', 's4status'));
   $('btnUnsubscribe').addEventListener('click', guard(() => stopNotifications(true), 'step4-stop', 's4status'));
   $('btnWrite').addEventListener('click', guard(sendCommand, 'step5', 's5status'));
-  $('writeHex').addEventListener('input', (e) => { delete e.target.dataset.preset; });
+  $('writeHex').addEventListener('input', updatePresetWarn);
+  $('writeTarget').addEventListener('change', updatePresetWarn);
   $('btnCopy').addEventListener('click', guard(copyResult, 'copy', 'resultStatus'));
   $('btnSave').addEventListener('click', guard(saveResult, 'save', 'resultStatus'));
 

@@ -1,5 +1,15 @@
 {
-  "version": 1,
-  "note": "앱 분석 결과로 채울 명령 목록. service/characteristic은 0xFFE0 같은 16비트 또는 128비트 UUID. withResponse는 true/false/생략(자동).",
-  "presets": []
+  "version": 2,
+  "note": "path: f03(DF11) | danhai(AA12) | chuanshi | sxr. level: safe=조회만, caution=안경 상태를 바꿈. 2단계에서 판별된 경로의 항목만 화면에서 켜진다. Wi-Fi·초기화·인증 명령은 넣지 않는다.",
+  "presets": [
+    { "name": "배터리 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 0D 01 00 00" },
+    { "name": "버전 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 1C 01 00 00" },
+    { "name": "상태 동기화", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 1A 01 00 00" },
+    { "name": "고객/프로젝트 코드 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 56 01 00 00" },
+    { "name": "미디어 개수 조회", "path": "f03", "level": "safe", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 25 01 00 00" },
+    { "name": "사진 촬영", "path": "f03", "level": "caution", "service": "0000df11-0000-1000-8000-00805f9b34fb", "characteristic": "0000df12-0000-1000-8000-00805f9b34fb", "hex": "AA 66 0E 01 00 00", "note": "안경 카메라로 사진을 찍는다" },
+    { "name": "배터리 조회", "path": "danhai", "level": "safe", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 17 00 17" },
+    { "name": "장치정보 조회", "path": "danhai", "level": "safe", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 55 00 55" },
+    { "name": "사진 촬영", "path": "danhai", "level": "caution", "service": "0000aa12-0000-1000-8000-00805f9b34fb", "characteristic": "0000aa13-0000-1000-8000-00805f9b34fb", "hex": "AB 55 00 01 22 00 22", "note": "안경 카메라로 사진을 찍는다" }
+  ]
 }

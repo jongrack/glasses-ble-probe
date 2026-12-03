@@ -133,3 +133,24 @@ label.check input { width: 22px; height: 22px; }
 .presets button { margin: 4px 4px 0 0; }
 details summary { cursor: pointer; margin: 6px 0; }
 footer { text-align: center; margin-top: 20px; }
+.pathResult {
+  margin: 8px 0;
+  padding: 10px;
+  border-radius: 8px;
+  border: 2px solid var(--ok);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.pathResult.none { border-color: var(--warn-line); background: var(--warn-bg); }
+.presetGroup { font-weight: 700; margin: 10px 0 2px; }
+.presets button.preset { display: block; width: 100%; text-align: left; min-height: 46px; margin: 6px 0 0; }
+.presets button.preset.caution { border: 2px solid var(--danger-line); color: var(--err); }
+.lvl, .lvlTag {
+  display: inline-block; font-size: .75rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: var(--ok); color: #fff;
+}
+.caution .lvl, .lvlTag.caution { background: var(--danger-line); }
+.presetWarn {
+  margin: 8px 0; padding: 10px; border-radius: 8px; font-weight: 700;
+  background: var(--danger-line); color: #fff;
+}
